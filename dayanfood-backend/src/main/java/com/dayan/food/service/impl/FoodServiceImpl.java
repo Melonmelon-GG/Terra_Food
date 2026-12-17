@@ -248,7 +248,7 @@ public class FoodServiceImpl implements FoodService {
                 keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
                 minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact
         });
-        boolean admitted = (keyword == null || keyword.isBlank()) && page >= 1 && page <= 3 && minLatitude == null;
+        boolean admitted = page >= 1 && page <= 5 && minLatitude == null;
         return discoveryCache.get(key, admitted,
                 () -> filteredCatalogUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
                         minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact));
@@ -324,7 +324,8 @@ public class FoodServiceImpl implements FoodService {
                 keyword, regionId, tasteIds, ingredientIds, cuisineIds,
                 minLatitude, maxLatitude, minLongitude, maxLongitude, zoom
         });
-        return discoveryCache.get(key, false,
+        boolean admitted = zoom >= 1 && zoom <= 12;
+        return discoveryCache.get(key, admitted,
                 () -> mapClustersUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds,
                         minLatitude, maxLatitude, minLongitude, maxLongitude, zoom));
     }

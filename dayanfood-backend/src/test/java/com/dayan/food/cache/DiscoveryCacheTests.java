@@ -46,4 +46,18 @@ class DiscoveryCacheTests {
         doThrow(new IllegalStateException("offline")).when(cache).clear();
         assertDoesNotThrow(() -> new CacheInvalidator().clear(cache));
     }
+
+    @Test
+    void versionSnapshotReusesShortReadAndInvalidatesExplicitly() {
+        var mapper = mock(com.dayan.food.mapper.DiscoveryVersionMapper.class);
+        when(mapper.current()).thenReturn(1L, 2L);
+        var version = new DiscoveryVersion(mapper);
+        assertEquals(1L, version.current());
+        assertEquals(1L, version.current());
+        verify(mapper, times(1)).current();
+
+        version.invalidateLocal();
+        assertEquals(2L, version.current());
+        verify(mapper, times(2)).current();
+    }
 }

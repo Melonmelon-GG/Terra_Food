@@ -44,5 +44,6 @@ FROM (
   CROSS JOIN (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4) ten_thousands
 ) numbers
 WHERE n <= @target;
+UPDATE public_discovery_version SET version = version + 1 WHERE id = 1;
 SELECT COUNT(*) AS seeded_foods FROM food WHERE created_by = 'perf_seed';
 SQL

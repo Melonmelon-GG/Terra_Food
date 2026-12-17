@@ -6,7 +6,7 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     hikari:
-      maximum-pool-size: ${DB_POOL_SIZE:8}
+      maximum-pool-size: ${DB_POOL_SIZE:16}
       minimum-idle: ${DB_POOL_MIN_IDLE:2}
       connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:2000}
   data:
@@ -62,6 +62,11 @@ app:
     # Enable only when processing runs in the isolated worker with leases and memory limits.
     variant-processing-enabled: ${UPLOAD_VARIANT_PROCESSING_ENABLED:false}
     cleanup-cron: ${UPLOAD_CLEANUP_CRON:0 30 3 * * *}
+  discovery-cache:
+    enabled: ${DISCOVERY_CACHE_ENABLED:true}
+    max-requests: ${DISCOVERY_CACHE_MAX_REQUESTS:128}
+    max-origin: ${DISCOVERY_CACHE_MAX_ORIGIN:16}
+    origin-wait-ms: ${DISCOVERY_CACHE_ORIGIN_WAIT_MS:1000}
   security:
     trusted-proxies: ${TRUSTED_PROXY_CIDRS:127.0.0.1/32,::1/128}
   cors:

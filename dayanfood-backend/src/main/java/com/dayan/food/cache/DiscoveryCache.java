@@ -1,5 +1,6 @@
 package com.dayan.food.cache;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -25,19 +26,31 @@ public class DiscoveryCache {
 
     private final DiscoveryVersion versions;
     private final boolean enabled;
-    private final Semaphore requests = new Semaphore(32, true);
-    private final Semaphore origin = new Semaphore(8, true);
+    private final Semaphore requests;
+    private final Semaphore origin;
+    private final long originWaitMs;
     private final Map<String, Entry> cache = new LinkedHashMap<>(256, 0.75f, true);
     private final ConcurrentHashMap<String, CompletableFuture<Object>> inflight = new ConcurrentHashMap<>();
 
     private record Entry(long expires, Object value) {}
 
+    @Autowired
     public DiscoveryCache(
             DiscoveryVersion versions,
-            @Value("${app.discovery-cache.enabled:false}") boolean enabled
+            @Value("${app.discovery-cache.enabled:false}") boolean enabled,
+            @Value("${app.discovery-cache.max-requests:128}") int maxRequests,
+            @Value("${app.discovery-cache.max-origin:16}") int maxOrigin,
+            @Value("${app.discovery-cache.origin-wait-ms:1000}") long originWaitMs
     ) {
         this.versions = versions;
         this.enabled = enabled;
+        this.requests = new Semaphore(Math.max(1, maxRequests), true);
+        this.origin = new Semaphore(Math.max(1, maxOrigin), true);
+        this.originWaitMs = Math.max(50L, originWaitMs);
+    }
+
+    public DiscoveryCache(DiscoveryVersion versions, boolean enabled) {
+        this(versions, enabled, 128, 16, 1000L);
     }
 
     public long version() {
@@ -61,7 +74,7 @@ public class DiscoveryCache {
     private <T> T loadDirect(Supplier<T> loader) {
         boolean acquired = false;
         try {
-            if (!origin.tryAcquire(200, TimeUnit.MILLISECONDS)) {
+            if (!origin.tryAcquire(originWaitMs, TimeUnit.MILLISECONDS)) {
                 throw busy();
             }
             acquired = true;
@@ -131,7 +144,7 @@ public class DiscoveryCache {
         boolean acquired = false;
         try {
             // Unique random queries cannot allocate unbounded waiters or cache entries.
-            if (inflight.size() > 32 || !origin.tryAcquire(200, TimeUnit.MILLISECONDS)) {
+            if (inflight.size() > 64 || !origin.tryAcquire(originWaitMs, TimeUnit.MILLISECONDS)) {
                 throw busy();
             }
             acquired = true;

@@ -8,7 +8,7 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --innodb-buffer-pool-size=268435456
-      - --max-connections=30
+      - --max-connections=60
     environment:
       MYSQL_ROOT_PASSWORD: ${PERF_DB_PASSWORD:?set PERF_DB_PASSWORD}
       MYSQL_DATABASE: dayan_food
@@ -41,7 +41,7 @@ services:
       DB_USERNAME: root
       DB_PASSWORD: ${PERF_DB_PASSWORD:?set PERF_DB_PASSWORD}
       REDIS_HOST: redis
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 8
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 16
       INITIAL_ADMIN_ENABLED: "true"
       INITIAL_ADMIN_USERNAME: perf_admin
       INITIAL_ADMIN_PASSWORD: ${PERF_ADMIN_PASSWORD:?set PERF_ADMIN_PASSWORD}
@@ -68,6 +68,8 @@ services:
     mem_limit: 64m
     ports:
       - "127.0.0.1:${PERF_PORT:-18280}:80"
+    volumes:
+      - uploads:/data/uploads:ro
     depends_on:
       backend:
         condition: service_healthy
