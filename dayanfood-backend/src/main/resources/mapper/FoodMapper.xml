@@ -316,7 +316,10 @@
           MIN(f.longitude) AS min_longitude, MAX(f.longitude) AS max_longitude,
           CASE WHEN COUNT(*)=1 THEN MIN(f.id) END AS food_id,
           CASE WHEN COUNT(*)=1 THEN MIN(f.name) END AS food_name
-        FROM food f LEFT JOIN region r ON r.id=f.region_id
+        FROM food f
+        <if test="tokens != null and !tokens.isEmpty()">
+            LEFT JOIN region r ON r.id=f.region_id
+        </if>
         <where><include refid="filteredConditions"/></where>
         GROUP BY cluster_x, cluster_y
         ORDER BY item_count DESC, cluster_x, cluster_y
