@@ -1,37 +1,44 @@
 package com.dayan.food.service.impl;
 
-import com.dayan.food.entity.dto.FoodCreateDTO;
-
 import com.dayan.food.cache.CacheInvalidator;
+import com.dayan.food.cache.DiscoveryCache;
+import com.dayan.food.cache.DiscoveryVersion;
+import com.dayan.food.entity.dto.FoodCreateDTO;
 import com.dayan.food.entity.dto.FoodUpdateDTO;
-import com.dayan.food.entity.po.Food;
-import com.dayan.food.entity.po.FoodMarker;
 import com.dayan.food.entity.enums.FoodReviewStatus;
 import com.dayan.food.entity.enums.UserRole;
-import com.dayan.food.entity.vo.FoodVO;
+import com.dayan.food.entity.po.AppUser;
+import com.dayan.food.entity.po.Food;
 import com.dayan.food.entity.vo.FoodCatalogVO;
 import com.dayan.food.entity.vo.FoodFootprintVO;
+import com.dayan.food.entity.vo.FoodMapClusterItemVO;
+import com.dayan.food.entity.vo.FoodMapClustersVO;
+import com.dayan.food.entity.vo.FoodMapResultsVO;
 import com.dayan.food.entity.vo.FoodMarkerVO;
 import com.dayan.food.entity.vo.FoodPageVO;
-import com.dayan.food.entity.vo.FoodMapResultsVO;
-import com.dayan.food.entity.vo.FoodMapClustersVO;
-import com.dayan.food.entity.vo.FoodMapClusterItemVO;
+import com.dayan.food.entity.vo.FoodVO;
 import com.dayan.food.mapper.AppUserMapper;
 import com.dayan.food.mapper.FoodMapper;
 import com.dayan.food.mapper.RegionMapper;
+import com.dayan.food.security.AuthenticatedActor;
+import com.dayan.food.service.DiscoveryCountService;
 import com.dayan.food.service.FoodService;
 import com.dayan.food.service.FoodTagService;
-import com.dayan.food.service.DiscoveryCountService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.CacheManager;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.util.List;
 import java.text.Normalizer;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 
 @Service
 public class FoodServiceImpl implements FoodService {
@@ -39,8 +46,6 @@ public class FoodServiceImpl implements FoodService {
     private static final int MAP_RESULT_LIMIT = 500;
     private static final int CATALOG_MAX_PAGE_SIZE = 500;
     private static final int MAP_CLUSTER_LIMIT = 300;
-    @Autowired(required=false) private com.dayan.food.cache.DiscoveryVersion discoveryVersion;
-    @Autowired(required=false) private com.dayan.food.cache.DiscoveryCache discoveryCache;
 
     private final FoodMapper foodMapper;
     private final RegionMapper regionMapper;
@@ -49,8 +54,32 @@ public class FoodServiceImpl implements FoodService {
     private final CacheInvalidator cacheInvalidator;
     private final FoodTagService foodTagService;
     private final DiscoveryCountService discoveryCountService;
+    private final DiscoveryVersion discoveryVersion;
+    private final DiscoveryCache discoveryCache;
 
     @Autowired
+    public FoodServiceImpl(
+            FoodMapper foodMapper,
+            RegionMapper regionMapper,
+            AppUserMapper appUserMapper,
+            CacheManager cacheManager,
+            CacheInvalidator cacheInvalidator,
+            @Nullable FoodTagService foodTagService,
+            @Nullable DiscoveryCountService discoveryCountService,
+            @Nullable DiscoveryVersion discoveryVersion,
+            @Nullable DiscoveryCache discoveryCache
+    ) {
+        this.foodMapper = foodMapper;
+        this.regionMapper = regionMapper;
+        this.appUserMapper = appUserMapper;
+        this.cacheManager = cacheManager;
+        this.cacheInvalidator = cacheInvalidator;
+        this.foodTagService = foodTagService;
+        this.discoveryCountService = discoveryCountService;
+        this.discoveryVersion = discoveryVersion;
+        this.discoveryCache = discoveryCache;
+    }
+
     public FoodServiceImpl(
             FoodMapper foodMapper,
             RegionMapper regionMapper,
@@ -60,18 +89,19 @@ public class FoodServiceImpl implements FoodService {
             FoodTagService foodTagService,
             DiscoveryCountService discoveryCountService
     ) {
-        this.foodMapper = foodMapper;
-        this.regionMapper = regionMapper;
-        this.appUserMapper = appUserMapper;
-        this.cacheManager = cacheManager;
-        this.cacheInvalidator = cacheInvalidator;
-        this.foodTagService = foodTagService;
-        this.discoveryCountService = discoveryCountService;
+        this(foodMapper, regionMapper, appUserMapper, cacheManager, cacheInvalidator,
+                foodTagService, discoveryCountService, null, null);
     }
 
-    public FoodServiceImpl(FoodMapper foodMapper, RegionMapper regionMapper, AppUserMapper appUserMapper,
-                           CacheManager cacheManager, CacheInvalidator cacheInvalidator) {
-        this(foodMapper, regionMapper, appUserMapper, cacheManager, cacheInvalidator, null, null);
+    public FoodServiceImpl(
+            FoodMapper foodMapper,
+            RegionMapper regionMapper,
+            AppUserMapper appUserMapper,
+            CacheManager cacheManager,
+            CacheInvalidator cacheInvalidator
+    ) {
+        this(foodMapper, regionMapper, appUserMapper, cacheManager, cacheInvalidator,
+                null, null, null, null);
     }
 
     @Override
@@ -83,8 +113,13 @@ public class FoodServiceImpl implements FoodService {
             BigDecimal minLongitude,
             BigDecimal maxLongitude
     ) {
-        if(discoveryCache==null)return listUncached(keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude);
-        return discoveryCache.get("list:"+discoveryKey(new Object[]{keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude}),false,
+        if (discoveryCache == null) {
+            return listUncached(keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude);
+        }
+        String key = "list:" + discoveryKey(new Object[]{
+                keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude
+        });
+        return discoveryCache.get(key, false,
                 () -> listUncached(keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude));
     }
 
@@ -125,8 +160,14 @@ public class FoodServiceImpl implements FoodService {
             BigDecimal minLongitude,
             BigDecimal maxLongitude
     ) {
-        if(discoveryCache==null)return markersUncached(keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude);
-        return discoveryCache.get("markers:"+discoveryKey(new Object[]{keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude}),keyword==null&&regionId==null&&minLatitude==null,
+        if (discoveryCache == null) {
+            return markersUncached(keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude);
+        }
+        String key = "markers:" + discoveryKey(new Object[]{
+                keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude
+        });
+        boolean admitted = keyword == null && regionId == null && minLatitude == null;
+        return discoveryCache.get(key, admitted,
                 () -> markersUncached(keyword, regionId, minLatitude, maxLatitude, minLongitude, maxLongitude));
     }
 
@@ -158,9 +199,11 @@ public class FoodServiceImpl implements FoodService {
 
     @Override
     public FoodCatalogVO catalog(String keyword, Long regionId, int page, int pageSize) {
-        if(discoveryCache==null)return catalogUncached(keyword, regionId, page, pageSize);
-        return discoveryCache.get("catalog:"+discoveryKey(new Object[]{keyword, regionId, page, pageSize}),false,
-                () -> catalogUncached(keyword, regionId, page, pageSize));
+        if (discoveryCache == null) {
+            return catalogUncached(keyword, regionId, page, pageSize);
+        }
+        String key = "catalog:" + discoveryKey(new Object[]{keyword, regionId, page, pageSize});
+        return discoveryCache.get(key, false, () -> catalogUncached(keyword, regionId, page, pageSize));
     }
 
     private FoodCatalogVO catalogUncached(String keyword, Long regionId, int page, int pageSize) {
@@ -197,9 +240,18 @@ public class FoodServiceImpl implements FoodService {
             List<Long> ingredientIds, List<Long> cuisineIds, String sort,
             BigDecimal minLatitude, BigDecimal maxLatitude, BigDecimal minLongitude,
             BigDecimal maxLongitude, int page, int pageSize, boolean compact) {
-        if(discoveryCache==null)return filteredCatalogUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort, minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact);
-        return discoveryCache.get("filteredCatalog:"+discoveryKey(new Object[]{keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort, minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact}),(keyword==null||keyword.isBlank())&&page>=1&&page<=3&&minLatitude==null,
-                () -> filteredCatalogUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort, minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact));
+        if (discoveryCache == null) {
+            return filteredCatalogUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
+                    minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact);
+        }
+        String key = "filteredCatalog:" + discoveryKey(new Object[]{
+                keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
+                minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact
+        });
+        boolean admitted = (keyword == null || keyword.isBlank()) && page >= 1 && page <= 3 && minLatitude == null;
+        return discoveryCache.get(key, admitted,
+                () -> filteredCatalogUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
+                        minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact));
     }
 
     private FoodCatalogVO filteredCatalogUncached(String keyword, Long regionId, List<Long> tasteIds,
@@ -231,9 +283,17 @@ public class FoodServiceImpl implements FoodService {
             List<Long> ingredientIds, List<Long> cuisineIds, String sort,
             BigDecimal minLatitude, BigDecimal maxLatitude, BigDecimal minLongitude,
             BigDecimal maxLongitude) {
-        if(discoveryCache==null)return filteredMapUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort, minLatitude, maxLatitude, minLongitude, maxLongitude);
-        return discoveryCache.get("filteredMap:"+discoveryKey(new Object[]{keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort, minLatitude, maxLatitude, minLongitude, maxLongitude}),false,
-                () -> filteredMapUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort, minLatitude, maxLatitude, minLongitude, maxLongitude));
+        if (discoveryCache == null) {
+            return filteredMapUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
+                    minLatitude, maxLatitude, minLongitude, maxLongitude);
+        }
+        String key = "filteredMap:" + discoveryKey(new Object[]{
+                keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
+                minLatitude, maxLatitude, minLongitude, maxLongitude
+        });
+        return discoveryCache.get(key, false,
+                () -> filteredMapUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
+                        minLatitude, maxLatitude, minLongitude, maxLongitude));
     }
 
     private FoodMapResultsVO filteredMapUncached(String keyword, Long regionId, List<Long> tasteIds,
@@ -256,9 +316,17 @@ public class FoodServiceImpl implements FoodService {
     public FoodMapClustersVO mapClusters(String keyword, Long regionId, List<Long> tasteIds,
             List<Long> ingredientIds, List<Long> cuisineIds, BigDecimal minLatitude,
             BigDecimal maxLatitude, BigDecimal minLongitude, BigDecimal maxLongitude, int zoom) {
-        if(discoveryCache==null)return mapClustersUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, minLatitude, maxLatitude, minLongitude, maxLongitude, zoom);
-        return discoveryCache.get("mapClusters:"+discoveryKey(new Object[]{keyword, regionId, tasteIds, ingredientIds, cuisineIds, minLatitude, maxLatitude, minLongitude, maxLongitude, zoom}),false,
-                () -> mapClustersUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, minLatitude, maxLatitude, minLongitude, maxLongitude, zoom));
+        if (discoveryCache == null) {
+            return mapClustersUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds,
+                    minLatitude, maxLatitude, minLongitude, maxLongitude, zoom);
+        }
+        String key = "mapClusters:" + discoveryKey(new Object[]{
+                keyword, regionId, tasteIds, ingredientIds, cuisineIds,
+                minLatitude, maxLatitude, minLongitude, maxLongitude, zoom
+        });
+        return discoveryCache.get(key, false,
+                () -> mapClustersUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds,
+                        minLatitude, maxLatitude, minLongitude, maxLongitude, zoom));
     }
 
     private FoodMapClustersVO mapClustersUncached(String keyword, Long regionId, List<Long> tasteIds,
@@ -305,43 +373,87 @@ public class FoodServiceImpl implements FoodService {
         );
     }
 
-    @Override @Transactional(readOnly=true)
-    public FoodCatalogVO listMinePage(String username,int page,int pageSize){
-        var actor=com.dayan.food.security.AuthenticatedActor.resolve(appUserMapper,username);
-        int size=Math.min(Math.max(pageSize,1),50); int total=foodMapper.countMine(actor.getId());
-        int p=Math.min(Math.max(page,1),Math.max(1,(total+size-1)/size));
-        return new FoodCatalogVO(foodMapper.findMinePage(actor.getId(),(p-1)*size,size).stream().map(FoodVO::from).toList(),total,p,size);
-    }
-    @Override @Transactional(readOnly=true)
-    public FoodVO ownedDetail(Long id,String username){
-        var actor=com.dayan.food.security.AuthenticatedActor.resolve(appUserMapper,username);
-        var food=foodMapper.findOwnedById(id,actor.getId());
-        if(food==null)throw notFound("原提交结果已不可访问");
-        return FoodVO.from(food);
-    }
     @Override
-    public FoodCatalogVO mapClusterMembers(String clusterId,String keyword,Long regionId,List<Long> tasteIds,
-            List<Long> ingredientIds,List<Long> cuisineIds,BigDecimal minLatitude,BigDecimal maxLatitude,
-            BigDecimal minLongitude,BigDecimal maxLongitude,int page,int pageSize) {
-        if(discoveryCache==null)return mapClusterMembersUncached(clusterId, keyword, regionId, tasteIds, ingredientIds, cuisineIds, minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize);
-        return discoveryCache.get("mapClusterMembers:"+discoveryKey(new Object[]{clusterId, keyword, regionId, tasteIds, ingredientIds, cuisineIds, minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize}),false,
-                () -> mapClusterMembersUncached(clusterId, keyword, regionId, tasteIds, ingredientIds, cuisineIds, minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize));
+    @Transactional(readOnly = true)
+    public FoodCatalogVO listMinePage(String username, int page, int pageSize) {
+        var actor = AuthenticatedActor.resolve(appUserMapper, username);
+        int size = Math.min(Math.max(pageSize, 1), 50);
+        int total = foodMapper.countMine(actor.getId());
+        int normalizedPage = Math.min(Math.max(page, 1), Math.max(1, (total + size - 1) / size));
+        var items = foodMapper.findMinePage(actor.getId(), (normalizedPage - 1) * size, size).stream()
+                .map(FoodVO::from)
+                .toList();
+        return new FoodCatalogVO(items, total, normalizedPage, size);
     }
 
-    private FoodCatalogVO mapClusterMembersUncached(String clusterId,String keyword,Long regionId,List<Long> tasteIds,
-            List<Long> ingredientIds,List<Long> cuisineIds,BigDecimal minLatitude,BigDecimal maxLatitude,
-            BigDecimal minLongitude,BigDecimal maxLongitude,int page,int pageSize) {
-        if(clusterId==null||!clusterId.matches("\\d{1,2}:\\d{1,10}:\\d{1,10}"))throw new IllegalArgumentException("无效的地图聚合标识");
-        String[] parts=clusterId.split(":"); int zoom=Integer.parseInt(parts[0]);long x=Long.parseLong(parts[1]),y=Long.parseLong(parts[2]);
-        if(zoom<1||zoom>18||x<0||y<0||x>=(1L<<zoom)||y>=(1L<<zoom))throw new IllegalArgumentException("无效的地图聚合标识");
-        var input=searchInput(keyword,tasteIds,ingredientIds,cuisineIds,"HEAT",minLatitude,maxLatitude,minLongitude,maxLongitude);
-        var query=new java.util.HashMap<String,Object>();query.put("keyword",input.keyword());query.put("tokens",input.tokens());
-        query.put("regionId",regionId);query.put("tasteIds",input.tasteIds());query.put("ingredientIds",input.ingredientIds());query.put("cuisineIds",input.cuisineIds());
-        query.put("minLatitude",minLatitude);query.put("maxLatitude",maxLatitude);query.put("minLongitude",minLongitude);query.put("maxLongitude",maxLongitude);
-        query.put("zoom",zoom);query.put("clusterX",x);query.put("clusterY",y);
-        int total=foodMapper.countClusterMembers(query),size=Math.min(Math.max(pageSize,1),20);
-        int p=Math.min(Math.max(page,1),Math.max(1,(total+size-1)/size));query.put("offset",(p-1)*size);query.put("limit",size);
-        return new FoodCatalogVO(foodMapper.findClusterMembers(query).stream().map(FoodVO::from).toList(),total,p,size);
+    @Override
+    @Transactional(readOnly = true)
+    public FoodVO ownedDetail(Long id, String username) {
+        var actor = AuthenticatedActor.resolve(appUserMapper, username);
+        var food = foodMapper.findOwnedById(id, actor.getId());
+        if (food == null) {
+            throw notFound("原提交结果已不可访问");
+        }
+        return FoodVO.from(food);
+    }
+
+    @Override
+    public FoodCatalogVO mapClusterMembers(
+            String clusterId, String keyword, Long regionId, List<Long> tasteIds,
+            List<Long> ingredientIds, List<Long> cuisineIds, BigDecimal minLatitude, BigDecimal maxLatitude,
+            BigDecimal minLongitude, BigDecimal maxLongitude, int page, int pageSize
+    ) {
+        if (discoveryCache == null) {
+            return mapClusterMembersUncached(clusterId, keyword, regionId, tasteIds, ingredientIds, cuisineIds,
+                    minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize);
+        }
+        String key = "mapClusterMembers:" + discoveryKey(new Object[]{
+                clusterId, keyword, regionId, tasteIds, ingredientIds, cuisineIds,
+                minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize
+        });
+        return discoveryCache.get(key, false,
+                () -> mapClusterMembersUncached(clusterId, keyword, regionId, tasteIds, ingredientIds, cuisineIds,
+                        minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize));
+    }
+
+    private FoodCatalogVO mapClusterMembersUncached(
+            String clusterId, String keyword, Long regionId, List<Long> tasteIds,
+            List<Long> ingredientIds, List<Long> cuisineIds, BigDecimal minLatitude, BigDecimal maxLatitude,
+            BigDecimal minLongitude, BigDecimal maxLongitude, int page, int pageSize
+    ) {
+        if (clusterId == null || !clusterId.matches("\\d{1,2}:\\d{1,10}:\\d{1,10}")) {
+            throw new IllegalArgumentException("无效的地图聚合标识");
+        }
+        String[] parts = clusterId.split(":");
+        int zoom = Integer.parseInt(parts[0]);
+        long x = Long.parseLong(parts[1]);
+        long y = Long.parseLong(parts[2]);
+        if (zoom < 1 || zoom > 18 || x < 0 || y < 0 || x >= (1L << zoom) || y >= (1L << zoom)) {
+            throw new IllegalArgumentException("无效的地图聚合标识");
+        }
+        var input = searchInput(keyword, tasteIds, ingredientIds, cuisineIds, "HEAT",
+                minLatitude, maxLatitude, minLongitude, maxLongitude);
+        var query = new HashMap<String, Object>();
+        query.put("keyword", input.keyword());
+        query.put("tokens", input.tokens());
+        query.put("regionId", regionId);
+        query.put("tasteIds", input.tasteIds());
+        query.put("ingredientIds", input.ingredientIds());
+        query.put("cuisineIds", input.cuisineIds());
+        query.put("minLatitude", minLatitude);
+        query.put("maxLatitude", maxLatitude);
+        query.put("minLongitude", minLongitude);
+        query.put("maxLongitude", maxLongitude);
+        query.put("zoom", zoom);
+        query.put("clusterX", x);
+        query.put("clusterY", y);
+        int total = foodMapper.countClusterMembers(query);
+        int size = Math.min(Math.max(pageSize, 1), 20);
+        int normalizedPage = Math.min(Math.max(page, 1), Math.max(1, (total + size - 1) / size));
+        query.put("offset", (normalizedPage - 1) * size);
+        query.put("limit", size);
+        var items = foodMapper.findClusterMembers(query).stream().map(FoodVO::from).toList();
+        return new FoodCatalogVO(items, total, normalizedPage, size);
     }
 
     @Override
@@ -520,7 +632,9 @@ public class FoodServiceImpl implements FoodService {
                         : FoodReviewStatus.PENDING
         );
         foodMapper.insert(food);
-        if(discoveryVersion!=null)discoveryVersion.advance();
+        if (discoveryVersion != null) {
+            discoveryVersion.advance();
+        }
         // 集合类缓存（前台列表/目录分页）在事务提交后统一失效（BUG-03：回滚不清缓存）。
         cacheInvalidator.clear(cacheManager.getCache("foodLists"));
         cacheInvalidator.clear(cacheManager.getCache("foodCatalogs"));
@@ -552,9 +666,11 @@ public class FoodServiceImpl implements FoodService {
         return FoodVO.from(foodMapper.findOwnedById(created.id(), owner.getId()));
     }
 
-    private com.dayan.food.entity.po.AppUser requireAdministrator(){
-        var actor=com.dayan.food.security.AuthenticatedActor.resolve(appUserMapper,com.dayan.food.security.AuthenticatedActor.principal().username());
-        if(actor.getRole()!=UserRole.ADMIN&&actor.getRole()!=UserRole.SUB_ADMIN)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"需要管理员权限");
+    private AppUser requireAdministrator() {
+        var actor = AuthenticatedActor.resolve(appUserMapper, AuthenticatedActor.principal().username());
+        if (actor.getRole() != UserRole.ADMIN && actor.getRole() != UserRole.SUB_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要管理员权限");
+        }
         return actor;
     }
 
@@ -602,7 +718,9 @@ public class FoodServiceImpl implements FoodService {
     }
 
     private void clearFoodCaches(Long id) {
-        if(discoveryVersion!=null)discoveryVersion.advance();
+        if (discoveryVersion != null) {
+            discoveryVersion.advance();
+        }
         cacheInvalidator.invalidate(cacheManager.getCache("foodDetails"), id);
         cacheInvalidator.clear(cacheManager.getCache("foodLists"));
         cacheInvalidator.clear(cacheManager.getCache("foodCatalogs"));
@@ -655,16 +773,24 @@ public class FoodServiceImpl implements FoodService {
         return foodTagService == null ? result : foodTagService.canonicalIds(result);
     }
 
-    private String discoveryKey(Object[] values){
-        Object[] normalized=new Object[values.length];
-        for(int i=0;i<values.length;i++){
-            Object value=values[i];
-            if(value instanceof List<?> ids)normalized[i]=ids.stream().map(String::valueOf).sorted().toList();
-            else if(value instanceof BigDecimal number)normalized[i]=number.stripTrailingZeros().toPlainString();
-            else if(value instanceof String text)normalized[i]=Normalizer.normalize(text,Normalizer.Form.NFKC).trim().replaceAll("\\s+"," ").toLowerCase(java.util.Locale.ROOT);
-            else normalized[i]=value;
+    private String discoveryKey(Object[] values) {
+        Object[] normalized = new Object[values.length];
+        for (int i = 0; i < values.length; i++) {
+            Object value = values[i];
+            if (value instanceof List<?> ids) {
+                normalized[i] = ids.stream().map(String::valueOf).sorted().toList();
+            } else if (value instanceof BigDecimal number) {
+                normalized[i] = number.stripTrailingZeros().toPlainString();
+            } else if (value instanceof String text) {
+                normalized[i] = Normalizer.normalize(text, Normalizer.Form.NFKC)
+                        .trim()
+                        .replaceAll("\\s+", " ")
+                        .toLowerCase(Locale.ROOT);
+            } else {
+                normalized[i] = value;
+            }
         }
-        return java.util.Arrays.deepToString(normalized);
+        return Arrays.deepToString(normalized);
     }
 
     private record SearchInput(String keyword, List<String> tokens, List<Long> tasteIds,

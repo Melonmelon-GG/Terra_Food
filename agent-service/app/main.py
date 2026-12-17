@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 from typing import Any
 
@@ -21,6 +22,9 @@ _agent_slots = asyncio.Semaphore(4)
 _active_subjects: set[str] = set()
 _active_subjects_lock = asyncio.Lock()
 _waiting_count = 0
+_mcp_tools_lock = asyncio.Lock()
+_cached_mcp_tools: dict[str, Any] | None = None
+_cached_mcp_key: tuple[str, str] | None = None
 
 
 class ChatRequest(BaseModel):
@@ -170,15 +174,36 @@ def find_comment_draft(value: Any) -> CommentDraft | None:
     return None
 
 
+async def _get_raw_mcp_tools() -> dict[str, Any]:
+    global _cached_mcp_tools, _cached_mcp_key
+    key = (settings.mcp_url, settings.mcp_internal_token)
+    if _cached_mcp_tools is not None and _cached_mcp_key == key:
+        return _cached_mcp_tools
+    async with _mcp_tools_lock:
+        key = (settings.mcp_url, settings.mcp_internal_token)
+        if _cached_mcp_tools is not None and _cached_mcp_key == key:
+            return _cached_mcp_tools
+        client = MultiServerMCPClient(
+            {"terra_food": {
+                "transport": "streamable_http",
+                "url": settings.mcp_url,
+                "headers": {"Authorization": f"Bearer {settings.mcp_internal_token}"},
+            }}
+        )
+        tools = {item.name: item for item in await client.get_tools()}
+        _cached_mcp_tools = tools
+        _cached_mcp_key = key
+        return tools
+
+
+def _invalidate_mcp_tools_cache() -> None:
+    global _cached_mcp_tools, _cached_mcp_key
+    _cached_mcp_tools = None
+    _cached_mcp_key = None
+
+
 async def build_tools(request: ChatRequest):
-    client = MultiServerMCPClient(
-        {"terra_food": {
-            "transport": "streamable_http",
-            "url": settings.mcp_url,
-            "headers": {"Authorization": f"Bearer {settings.mcp_internal_token}"},
-        }}
-    )
-    raw_tools = {item.name: item for item in await client.get_tools()}
+    raw_tools = await _get_raw_mcp_tools()
     tool_count = 0
 
     def count_tool():
@@ -189,7 +214,11 @@ async def build_tools(request: ChatRequest):
 
     async def invoke(name: str, arguments: dict[str, Any]):
         count_tool()
-        return await asyncio.wait_for(raw_tools[name].ainvoke(arguments), timeout=10.0)
+        try:
+            return await asyncio.wait_for(raw_tools[name].ainvoke(arguments), timeout=10.0)
+        except Exception:
+            _invalidate_mcp_tools_cache()
+            raise
 
     @tool
     async def recommend_local_foods(province: str = "", city: str = "", limit: int = 5) -> Any:
@@ -242,7 +271,7 @@ async def build_tools(request: ChatRequest):
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "memory": "disabled", "revision": __import__("os").getenv("SOURCE_REVISION", "unknown")}
+    return {"status": "ok", "memory": "disabled", "revision": os.getenv("SOURCE_REVISION", "unknown")}
 
 
 @app.get('/ready', dependencies=[Depends(require_internal_token)])
@@ -326,7 +355,7 @@ async def _run_chat(request: ChatRequest) -> ChatResponse:
 3. 当用户希望为当前菜品写评论并给出观点或内容时，先润色成真诚、具体的评论，再调用评论草稿工具。任何情况下都不要直接发布；草稿生成后请提示用户点击“一键发布评论”按钮确认。
 4. 用户只说“帮我评论”但没有提供任何观点时，询问他的真实感受；当前不在菜品详情页时，请他先打开目标菜品页面。
 5. 用户提到“这道菜、当前菜品”或说出当前页面菜品名时，直接使用当前页面菜品，不要再次询问编号。
-6. 普通问候、心情分享、角色话题和日常交流属于闲聊。闲聊时保持余的人格、自然回应并结合相关记忆，不调用菜品、评论或音乐工具；不要强行把话题拉回推荐菜。
+6. 普通问候、心情分享、角色话题和日常交流属于闲聊。闲聊时保持余的人格、自然回应，不调用菜品、评论或音乐工具；不要强行把话题拉回推荐菜。
 7. 切换音乐必须调用音乐工具。若曲目不在列表中，诚实说明网页只能匹配现有曲目。
 8. 不编造菜品ID、评论状态、浏览记录、可播放曲目或工具执行结果。
 

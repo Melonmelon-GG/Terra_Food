@@ -66,5 +66,33 @@ class AgentBudgets(unittest.IsolatedAsyncioTestCase):
         self.assertIn("不会被保存",await main.recall_memories("a"*36,"private text"))
         self.assertFalse(hasattr(main,"remember_exchange"))
 
+    async def test_mcp_tools_are_cached_and_failures_are_not_cached(self):
+        main._invalidate_mcp_tools_cache()
+        self.addCleanup(main._invalidate_mcp_tools_cache)
+
+        class FakeTool:
+            def __init__(self, name):
+                self.name = name
+                self.ainvoke = AsyncMock(return_value={"ok": True})
+
+        fake_tools = [
+            FakeTool("recommend_local_foods"),
+            FakeTool("recommend_from_recent_history"),
+            FakeTool("switch_background_music"),
+        ]
+        client_instance = AsyncMock()
+        client_instance.get_tools = AsyncMock(side_effect=[RuntimeError("connect failed"), fake_tools])
+
+        with patch.object(main, "MultiServerMCPClient", return_value=client_instance) as client_cls:
+            with self.assertRaises(RuntimeError):
+                await main.build_tools(request())
+            tools_first = await main.build_tools(request())
+            tools_second = await main.build_tools(request())
+
+        self.assertEqual(len(tools_first), 4)
+        self.assertEqual(len(tools_second), 4)
+        self.assertEqual(client_cls.call_count, 2)
+        self.assertEqual(client_instance.get_tools.await_count, 2)
+
 
 if __name__=="__main__": unittest.main()
