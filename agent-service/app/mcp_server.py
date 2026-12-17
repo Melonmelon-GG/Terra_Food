@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from typing import Any
 
 import httpx
@@ -17,7 +18,7 @@ MCP_TOKEN = os.getenv("MCP_INTERNAL_TOKEN", "")
 
 class StaticServiceTokenVerifier(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
-        if not MCP_TOKEN or not __import__("secrets").compare_digest(token, MCP_TOKEN):
+        if not MCP_TOKEN or not secrets.compare_digest(token, MCP_TOKEN):
             return None
         return AccessToken(token=token, client_id="terra-agent-api", scopes=["tools:invoke"])
 
@@ -36,15 +37,27 @@ mcp = FastMCP(
 )
 
 
+_http_client: httpx.AsyncClient | None = None
+_http_client_base_url: str | None = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    global _http_client, _http_client_base_url
+    if _http_client is None or _http_client.is_closed or _http_client_base_url != BACKEND_URL:
+        _http_client = httpx.AsyncClient(base_url=BACKEND_URL, timeout=12.0)
+        _http_client_base_url = BACKEND_URL
+    return _http_client
+
+
 async def _backend_request(method: str, path: str, **kwargs: Any) -> Any:
     if not INTERNAL_TOKEN:
         raise RuntimeError("MCP_BACKEND_TOKEN is not configured")
     headers = dict(kwargs.pop("headers", {}))
     headers["X-MCP-Backend-Token"] = INTERNAL_TOKEN
-    async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=12.0) as client:
-        response = await client.request(method, path, headers=headers, **kwargs)
-        response.raise_for_status()
-        return response.json()
+    client = _get_http_client()
+    response = await client.request(method, path, headers=headers, **kwargs)
+    response.raise_for_status()
+    return response.json()
 
 
 @mcp.tool()

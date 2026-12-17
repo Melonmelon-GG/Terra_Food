@@ -65,7 +65,10 @@ public class ImageStorageServiceImpl implements ImageStorageService {
         this.foodMapper = foodMapper;
         this.appUserMapper = appUserMapper;
         this.imageAssetMapper = imageAssetMapper;
-        this.jdbc=jdbc; this.userBudgetBytes=userBudgetBytes; this.dailyFiles=dailyFiles; this.minimumFreeBytes=minimumFreeBytes;
+        this.jdbc = jdbc;
+        this.userBudgetBytes = userBudgetBytes;
+        this.dailyFiles = dailyFiles;
+        this.minimumFreeBytes = minimumFreeBytes;
     }
 
     @Override

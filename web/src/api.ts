@@ -64,17 +64,12 @@ export function clearSessionReads(): void { tagsRead.clear() }
 type RevisionedRequest = { __sessionRevision?: number }
 type SessionSnapshot = { revision: number; userId?: number; confirmed: boolean }
 let onUnauthorized: ((requestRevision?: number) => void) | undefined
-let readSessionRevision: () => number = () => 0
 let readSessionSnapshot: () => SessionSnapshot = () => ({ revision: 0, confirmed: true })
 let csrfRequest: { revision: number; promise: Promise<{ token: string; headerName: string }> } | undefined
 export function registerSessionSnapshotProvider(provider: () => SessionSnapshot): void { readSessionSnapshot = provider }
 
 export function registerUnauthorizedHandler(handler: (requestRevision?: number) => void): void {
   onUnauthorized = handler
-}
-
-export function registerSessionRevisionProvider(provider: () => number): void {
-  readSessionRevision = provider
 }
 
 api.interceptors.request.use(async (config) => {

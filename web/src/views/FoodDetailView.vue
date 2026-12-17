@@ -276,7 +276,7 @@ watch(
 
 // Independent scalar sources ignore same-account auth object replacements.
 watch(
-  [() => route.params.id, () => currentUser.value?.id, () => food.value?.id, () => auth.sessionRevision.value],
+  [() => route.params.id, () => currentUser.value?.id, () => food.value?.id, () => auth.sessionRevision.value, () => auth.sessionConfirmed.value],
   async ([id, , loadedId]) => {
     const foodIdValue = Number(id)
     foodLoadController?.abort()
