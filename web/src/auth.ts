@@ -120,8 +120,8 @@ export function useAuth() {
   }
 
   async function logout() {
+    clearRetryRestoreTimer()
     const exitingUserId = currentUser.value?.id
-    ++sessionRevision.value
     try {
       await requestLogout()
     } finally {

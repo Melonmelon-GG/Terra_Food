@@ -22,6 +22,8 @@ const codeCooldown = ref(0)
 const captcha = ref<CaptchaChallenge>()
 const captchaAnswer = ref('')
 let timer: number | undefined
+let active = true
+let captchaSequence = 0
 
 const loginForm = reactive<LoginPayload>({
   username: typeof route.query.username === 'string' ? route.query.username : '',
@@ -49,11 +51,20 @@ function handlePasswordReset(username: string) {
 }
 
 async function loadCaptcha() {
-  try { captcha.value = await getCaptcha() }
-  catch (cause) { error.value = apiErrorMessage(cause, t('register.captchaLoadError')) }
+  const sequence = ++captchaSequence
+  try {
+    const next = await getCaptcha()
+    if (active && sequence === captchaSequence) captcha.value = next
+  } catch (cause) {
+    if (active && sequence === captchaSequence) error.value = apiErrorMessage(cause, t('register.captchaLoadError'))
+  }
 }
 
 watch(mode, (next) => {
+  window.clearInterval(timer)
+  timer = undefined
+  codeCooldown.value = 0
+  ++captchaSequence
   clearSecrets()
   if (next === 'register') void loadCaptcha()
 }, { immediate: true })
@@ -72,10 +83,11 @@ async function submitLogin() {
   busy.value = true; error.value = ''
   try {
     const user = await auth.login({ ...loginForm, username: loginForm.username.trim(), password: loginForm.password.normalize('NFKC').trim() })
+    if (!active) return
     loginForm.password = ''
     await router.replace(isAdminRole(user.role) ? '/admin' : safeRedirect())
-  } catch (cause) { error.value = apiErrorMessage(cause, t('login.error')) }
-  finally { busy.value = false }
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('login.error')) }
+  finally { if (active) busy.value = false }
 }
 
 async function sendCode() {
@@ -83,14 +95,15 @@ async function sendCode() {
   sendingCode.value = true; error.value = ''
   try {
     await sendRegistrationCode({ email: registerForm.email.trim(), captchaId: captcha.value.captchaId, captchaAnswer: captchaAnswer.value.trim() })
+    if (!active) return
     codeCooldown.value = 60
     timer = window.setInterval(() => {
       codeCooldown.value--
       if (codeCooldown.value <= 0) { window.clearInterval(timer); timer = undefined; void loadCaptcha() }
     }, 1000)
     captcha.value = undefined
-  } catch (cause) { error.value = apiErrorMessage(cause, t('register.codeError')); await loadCaptcha() }
-  finally { sendingCode.value = false }
+  } catch (cause) { if (active) { error.value = apiErrorMessage(cause, t('register.codeError')); void loadCaptcha() } }
+  finally { if (active) sendingCode.value = false }
 }
 
 async function submitRegister() {
@@ -98,17 +111,18 @@ async function submitRegister() {
   busy.value = true; error.value = ''
   try {
     await register({ username: registerForm.username.trim(), displayName: registerForm.displayName.trim(), email: registerForm.email.trim(), verificationCode: registerForm.verificationCode.trim(), password: registerForm.password })
+    if (!active) return
     loginForm.username = registerForm.username.trim()
     await router.replace({ path: '/login', query: { registered: '1', username: loginForm.username } })
-  } catch (cause) { error.value = apiErrorMessage(cause, t('register.error')) }
-  finally { busy.value = false }
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('register.error')) }
+  finally { if (active) busy.value = false }
 }
 
 async function switchAccount() {
-  try { await auth.logout() } catch { error.value = t('audit.sessionLogoutFailed') }
+  try { await auth.logout() } catch { if (active) error.value = t('audit.sessionLogoutFailed') }
   finally { loginForm.password = ''; registerForm.password = ''; registerForm.verificationCode = '' }
 }
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => { active = false; window.clearInterval(timer) })
 </script>
 
 <template>

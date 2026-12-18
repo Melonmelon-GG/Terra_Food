@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import '../archive.css'
 import { useI18n } from 'vue-i18n'
+import { apiErrorMessage } from '../apiError'
 
 import {
   deleteFood,
@@ -101,6 +102,7 @@ const foodsPageEnd = computed(() => Math.min(foodsPage.value * foodsPageSize.val
 
 function switchTab(tab: AdminTab) {
   selectedReviewId.value = undefined
+  error.value = ''
   activeTab.value = tab
   // 每次进入用户标签都重新拉取，避免长时间停留在后台时显示挂载时的陈旧数据。
   if (tab === 'users') {
@@ -118,12 +120,12 @@ async function loadFoodTags(page = foodTagsPage.value) {
   error.value = ''
   try {
     const result = await getAdminFoodTags({ status: tagStatus.value || undefined, page, pageSize: 50 })
-    if (sequence !== tagsSequence) return
+    if (!active || sequence !== tagsSequence) return
     foodTagsPage.value = result.page
     foodTags.value = result.items
     foodTagsTotal.value = result.total
-  } catch { if (sequence === tagsSequence) error.value = t('admin.tagLoadError') }
-  finally { if (sequence === tagsSequence) foodTagsLoading.value = false }
+  } catch (cause) { if (active && sequence === tagsSequence) error.value = apiErrorMessage(cause, t('admin.tagLoadError')) }
+  finally { if (active && sequence === tagsSequence) foodTagsLoading.value = false }
 }
 
 async function setTagStatus(tag: FoodTag, status: FoodTag['status']) {
@@ -131,8 +133,8 @@ async function setTagStatus(tag: FoodTag, status: FoodTag['status']) {
   if (status === 'REJECTED' && !reason) return
   try {
     await updateAdminFoodTag(tag.id, { type: tag.type, name: tag.name, status, reason, version: tag.version })
-    await loadFoodTags()
-  } catch { error.value = t('admin.tagUpdateError') }
+    if (active) await loadFoodTags()
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('admin.tagUpdateError')) }
 }
 
 async function renameTag(tag: FoodTag) {
@@ -140,16 +142,18 @@ async function renameTag(tag: FoodTag) {
   if (!name || name === tag.name) return
   try {
     await updateAdminFoodTag(tag.id, { type: tag.type, name, status: tag.status, version: tag.version })
-    await loadFoodTags()
-  } catch { error.value = t('admin.tagUpdateError') }
+    if (active) await loadFoodTags()
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('admin.tagUpdateError')) }
 }
 
 async function mergeTag(tag: FoodTag) {
   const raw = window.prompt(t('admin.tagMergePrompt'))
   const targetId = Number(raw)
   if (!Number.isSafeInteger(targetId) || targetId <= 0) return
-  try { await mergeAdminFoodTag(tag.id, targetId, tag.version); await loadFoodTags() }
-  catch { error.value = t('admin.tagUpdateError') }
+  try {
+    await mergeAdminFoodTag(tag.id, targetId, tag.version)
+    if (active) await loadFoodTags()
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('admin.tagUpdateError')) }
 }
 
 function formatDateTime(value: string) {
@@ -171,7 +175,14 @@ function clampPageSize(size: number): PageSize {
   return size === 20 || size === 50 ? size : 10
 }
 
+let active = true
+let metaSequence = 0
+let foodsRequestSequence = 0
+
 async function loadFoodsAndMeta() {
+  const sequence = ++metaSequence
+  const foodsSequence = ++foodsRequestSequence
+  const usersSequence = ++usersRequestSequence
   loading.value = true
   error.value = ''
 
@@ -181,17 +192,20 @@ async function loadFoodsAndMeta() {
       getRegions(),
       getUsers(usersPage.value, usersPageSize.value),
     ])
+    if (!active || sequence !== metaSequence) return
 
-    applyFoodsPage(loadedFoods)
+    if (foodsSequence === foodsRequestSequence) applyFoodsPage(loadedFoods)
     regions.value = loadedRegions
-    users.value = loadedUsers.items
-    usersTotal.value = loadedUsers.total
-    usersPage.value = loadedUsers.page
-    usersPageSize.value = clampPageSize(loadedUsers.pageSize)
-  } catch {
-    error.value = t('admin.loadError')
+    if (usersSequence === usersRequestSequence) {
+      users.value = loadedUsers.items
+      usersTotal.value = loadedUsers.total
+      usersPage.value = loadedUsers.page
+      usersPageSize.value = clampPageSize(loadedUsers.pageSize)
+    }
+  } catch (cause) {
+    if (active && sequence === metaSequence) error.value = apiErrorMessage(cause, t('admin.loadError'))
   } finally {
-    loading.value = false
+    if (active && sequence === metaSequence && foodsSequence === foodsRequestSequence) loading.value = false
   }
 }
 
@@ -204,8 +218,6 @@ function applyFoodsPage(response: Awaited<ReturnType<typeof getAdminFoods>>) {
   pendingFoodTotal.value = response.pendingTotal
 }
 
-let foodsRequestSequence = 0
-
 async function loadFoodsPage(page = foodsPage.value, pageSize = foodsPageSize.value) {
   const requestSequence = ++foodsRequestSequence
   loading.value = true
@@ -213,14 +225,14 @@ async function loadFoodsPage(page = foodsPage.value, pageSize = foodsPageSize.va
   try {
     const status = activeTab.value === 'reviews' ? 'PENDING' : undefined
     const response = await getAdminFoods(page, pageSize, status)
-    if (requestSequence !== foodsRequestSequence) return
+    if (!active || requestSequence !== foodsRequestSequence) return
     applyFoodsPage(response)
-  } catch {
-    if (requestSequence === foodsRequestSequence) {
-      error.value = t('admin.loadError')
+  } catch (cause) {
+    if (active && requestSequence === foodsRequestSequence) {
+      error.value = apiErrorMessage(cause, t('admin.loadError'))
     }
   } finally {
-    if (requestSequence === foodsRequestSequence) {
+    if (active && requestSequence === foodsRequestSequence) {
       loading.value = false
     }
   }
@@ -236,11 +248,15 @@ async function reviewSubmission(food: Food, status: Extract<FoodReviewStatus, 'A
   pendingFoodIds.value.add(food.id)
   try {
     await reviewFood(food.id, { status, expectedVersion: food.contentVersion })
+    if (!active) return
     viewingFood.value = null
     selectedReviewId.value = undefined
-    await loadFoodsPage(foodsPage.value, foodsPageSize.value)
-  } catch {
-    error.value = t('admin.reviewError')
+    const nextPage = activeTab.value === 'reviews'
+      ? Math.min(foodsPage.value, Math.max(1, Math.ceil(Math.max(0, foodsTotal.value - 1) / foodsPageSize.value)))
+      : foodsPage.value
+    await loadFoodsPage(nextPage, foodsPageSize.value)
+  } catch (cause) {
+    if (active) error.value = apiErrorMessage(cause, t('admin.reviewError'))
   } finally {
     pendingFoodIds.value.delete(food.id)
   }
@@ -261,17 +277,17 @@ async function loadUsersPage(page = usersPage.value, pageSize = usersPageSize.va
 
   try {
     const response = await getUsers(page, pageSize)
-    if (requestSequence !== usersRequestSequence) return
+    if (!active || requestSequence !== usersRequestSequence) return
     users.value = response.items
     usersTotal.value = response.total
     usersPage.value = response.page
     usersPageSize.value = clampPageSize(response.pageSize)
-  } catch {
-    if (requestSequence === usersRequestSequence) {
-      usersError.value = t('admin.userLoadError')
+  } catch (cause) {
+    if (active && requestSequence === usersRequestSequence) {
+      usersError.value = apiErrorMessage(cause, t('admin.userLoadError'))
     }
   } finally {
-    if (requestSequence === usersRequestSequence) {
+    if (active && requestSequence === usersRequestSequence) {
       usersLoading.value = false
     }
   }
@@ -286,9 +302,12 @@ async function removeFood(food: Food) {
   pendingFoodIds.value.add(food.id)
   try {
     await deleteFood(food.id)
-    await loadFoodsPage(foodsPage.value, foodsPageSize.value)
-  } catch {
-    error.value = t('admin.deleteError')
+    if (!active) return
+    const nextFoodsTotal = Math.max(0, foodsTotal.value - 1)
+    const maxPageAfterDelete = Math.max(1, Math.ceil(nextFoodsTotal / foodsPageSize.value))
+    await loadFoodsPage(Math.min(foodsPage.value, maxPageAfterDelete), foodsPageSize.value)
+  } catch (cause) {
+    if (active) error.value = apiErrorMessage(cause, t('admin.deleteError'))
   } finally {
     pendingFoodIds.value.delete(food.id)
   }
@@ -309,12 +328,12 @@ async function toggleUserActive(user: AuthUser) {
 
   try {
     await setUserActive(user.id, { active: targetState })
-    await loadUsersPage(usersPage.value, usersPageSize.value)
-  } catch {
-    usersError.value = t('admin.userActionError')
+    if (active) await loadUsersPage(usersPage.value, usersPageSize.value)
+  } catch (cause) {
+    if (active) usersError.value = apiErrorMessage(cause, t('admin.userActionError'))
   } finally {
     pendingUserIds.value.delete(user.id)
-    usersLoading.value = false
+    if (active) usersLoading.value = false
   }
 }
 
@@ -331,12 +350,12 @@ async function toggleSubAdmin(user: AuthUser) {
   usersError.value = ''
   try {
     await setUserRole(user.id, { role })
-    await loadUsersPage(usersPage.value, usersPageSize.value)
-  } catch {
-    usersError.value = t('admin.roleActionError')
+    if (active) await loadUsersPage(usersPage.value, usersPageSize.value)
+  } catch (cause) {
+    if (active) usersError.value = apiErrorMessage(cause, t('admin.roleActionError'))
   } finally {
     pendingUserIds.value.delete(user.id)
-    usersLoading.value = false
+    if (active) usersLoading.value = false
   }
 }
 
@@ -357,13 +376,14 @@ async function reviewItemSubmission(item: PendingReview, status: Extract<ReviewI
   usersError.value = ''
   try {
     await reviewUserItem(targetUser.id, { field: item.field, status, expectedVersion: item.version })
+    if (!active) return
     reviewingUser.value = null
     await loadUsersPage(usersPage.value, usersPageSize.value)
-  } catch {
-    usersError.value = t('admin.signatureReviewError')
+  } catch (cause) {
+    if (active) usersError.value = apiErrorMessage(cause, t('admin.signatureReviewError'))
   } finally {
     pendingUserIds.value.delete(targetUser.id)
-    usersLoading.value = false
+    if (active) usersLoading.value = false
   }
 }
 
@@ -379,16 +399,17 @@ async function removeUser(user: AuthUser) {
 
   try {
     await deleteUser(user.id)
+    if (!active) return
 
-    const nextUsersTotal = usersTotal.value - 1
+    const nextUsersTotal = Math.max(0, usersTotal.value - 1)
     const maxPageAfterDelete = Math.max(1, Math.ceil(nextUsersTotal / usersPageSize.value))
     const page = Math.min(usersPage.value, maxPageAfterDelete)
     await loadUsersPage(page, usersPageSize.value)
-  } catch {
-    usersError.value = t('admin.userActionError')
+  } catch (cause) {
+    if (active) usersError.value = apiErrorMessage(cause, t('admin.userActionError'))
   } finally {
     pendingUserIds.value.delete(user.id)
-    usersLoading.value = false
+    if (active) usersLoading.value = false
   }
 }
 
@@ -407,12 +428,14 @@ async function handleSpreadsheet(event: Event) {
   importError.value = ''
   importResult.value = null
   try {
-    importResult.value = await importFoodSpreadsheet(file)
+    const result = await importFoodSpreadsheet(file)
+    if (!active) return
+    importResult.value = result
     await loadFoodsAndMeta()
-  } catch {
-    importError.value = t('admin.importError')
+  } catch (cause) {
+    if (active) importError.value = apiErrorMessage(cause, t('admin.importError'))
   } finally {
-    importing.value = false
+    if (active) importing.value = false
     input.value = ''
   }
 }
@@ -456,6 +479,13 @@ async function nextUsersPage() {
 }
 
 onMounted(loadFoodsAndMeta)
+onBeforeUnmount(() => {
+  active = false
+  ++metaSequence
+  ++foodsRequestSequence
+  ++usersRequestSequence
+  ++tagsSequence
+})
 </script>
 
 <template>

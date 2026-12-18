@@ -255,6 +255,8 @@ function changeCatalogPage(direction: -1 | 1) {
 }
 
 let boundsLoadTimer: ReturnType<typeof setTimeout> | undefined
+let openAgentTimer: number | undefined
+let openMusicTimer: number | undefined
 
 // 只记录“真正触发过标记刷新”的视口，用于位移阈值节流：
 // 地图拖动时视口只挪动几个像素（缩放抖动/惯性回弹）不值得重新拉取标记数据。
@@ -289,6 +291,8 @@ function updateMapBounds(bounds: MapBounds, zoom: number) {
   mapBounds.value = bounds
   mapZoom.value = zoom
   if (boundsLoadTimer) clearTimeout(boundsLoadTimer)
+  if (openAgentTimer !== undefined) clearTimeout(openAgentTimer)
+  if (openMusicTimer !== undefined) clearTimeout(openMusicTimer)
   boundsLoadTimer = setTimeout(() => {
     if (!active) return
     if (route.query.bounds === '1') {
@@ -325,6 +329,8 @@ onBeforeUnmount(() => {
   ++favoritesSequence
   ++tagSequence
   if (boundsLoadTimer) clearTimeout(boundsLoadTimer)
+  if (openAgentTimer !== undefined) clearTimeout(openAgentTimer)
+  if (openMusicTimer !== undefined) clearTimeout(openMusicTimer)
   catalogRequestController?.abort()
   markerRequestController?.abort()
   tagRequestController?.abort()
@@ -387,7 +393,7 @@ async function pickLocation(latitude: number, longitude: number) {
   locationLookupController?.abort()
   locationLookupController = new AbortController()
   const controller = locationLookupController
-  const deadline = setTimeout(() => controller.abort(), 8_000)
+  const deadline = setTimeout(() => controller.abort(), 12_000)
 
   const lookupSequence = ++locationLookupSequence
   try {
@@ -450,10 +456,11 @@ function resetMapView() {
   pickHint.value = ''
   locationError.value = ''
   lastMarkerView = undefined
-  mapBounds.value = undefined
+  mapZoom.value = 4
+  mapBounds.value = { minLatitude: 18, maxLatitude: 54, minLongitude: 73, maxLongitude: 135.2 }
   mapFocus.value = { latitude: 35.5, longitude: 104.2, zoom: 4 }
   // 全国视野下 moveend 会被节流跳过，这里显式重拉标记，让图钉与目录范围一致。
-  void loadMarkers()
+  void loadMarkers(true)
 }
 
 // 顶部菜单"珍馐图鉴"在首页点击时通过 ?map=reset 触发回到地图视角，避免同路由死链。
@@ -502,12 +509,20 @@ function openAgent() {
     void router.push({ path: '/login', query: { redirect: '/' } })
     return
   }
-  window.setTimeout(() => window.dispatchEvent(new CustomEvent('home:open-agent')), 0)
+  if (openAgentTimer !== undefined) clearTimeout(openAgentTimer)
+  openAgentTimer = window.setTimeout(() => {
+    openAgentTimer = undefined
+    window.dispatchEvent(new CustomEvent('home:open-agent'))
+  }, 0)
 }
 
 function openMusic() {
   actionsOpen.value = false
-  window.setTimeout(() => window.dispatchEvent(new CustomEvent('home:open-music')), 0)
+  if (openMusicTimer !== undefined) clearTimeout(openMusicTimer)
+  openMusicTimer = window.setTimeout(() => {
+    openMusicTimer = undefined
+    window.dispatchEvent(new CustomEvent('home:open-music'))
+  }, 0)
 }
 
 function locateFromDock() {
@@ -610,6 +625,11 @@ watch(() => auth.currentUser.value?.id, () => {
   favorites.value = []; favoritesPage.value = 0; favoritesTotal.value = 0; favoritesLoading.value = false; favoritesError.value = false
   uploadOpen.value = false
   if (drawerMode.value === 'favorites') void loadFavorites(true)
+})
+watch(() => auth.sessionConfirmed.value, (confirmed) => {
+  if (confirmed && drawerMode.value === 'favorites' && auth.currentUser.value && favorites.value.length === 0 && !favoritesLoading.value) {
+    void loadFavorites(true)
+  }
 })
 
 function imageSrcSet(food: Food) {

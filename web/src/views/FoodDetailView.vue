@@ -73,6 +73,8 @@ const { t, locale } = useI18n()
 
 let foodLoadController: AbortController | undefined
 let detailController: AbortController | undefined
+let commentsController: AbortController | undefined
+let commentsSequence = 0
 const foodContext = createFoodContext()
 const visitAttempts = new Set<string>()
 let visitController: AbortController | undefined
@@ -108,20 +110,24 @@ function formatDate(value: string): string {
 }
 
 async function loadComments(foodIdValue: number, append = false) {
-  const signal = detailController?.signal
+  if (!Number.isSafeInteger(foodIdValue) || foodIdValue <= 0) return
+  commentsController?.abort()
+  commentsController = new AbortController()
+  const signal = commentsController.signal
+  const sequence = ++commentsSequence
   commentsLoading.value = true
   commentError.value = ''
   try {
     const result = await getFoodCommentsPage(foodIdValue, append ? commentsPage.value + 1 : 1, 20, signal)
-    if (signal?.aborted || Number(route.params.id) !== foodIdValue) return
+    if (signal.aborted || sequence !== commentsSequence || Number(route.params.id) !== foodIdValue) return
     comments.value = append ? [...comments.value, ...result.items] : result.items
     commentsPage.value = result.page
     commentsTotal.value = result.total
-  } catch {
-    if (signal?.aborted) return
-    commentError.value = t('detail.commentLoadError')
+  } catch (cause) {
+    if (signal.aborted || sequence !== commentsSequence || axios.isCancel(cause)) return
+    commentError.value = apiErrorMessage(cause, t('detail.commentLoadError'))
   } finally {
-    if (!signal?.aborted) commentsLoading.value = false
+    if (!signal.aborted && sequence === commentsSequence) commentsLoading.value = false
   }
 }
 
@@ -144,9 +150,7 @@ async function submitComment() {
     commentContent.value = ''
   } catch (requestError) {
     if (signal?.aborted) return
-    commentError.value = axios.isAxiosError(requestError)
-      ? requestError.response?.data?.message || t('detail.commentSubmitError')
-      : t('detail.commentSubmitError')
+    commentError.value = apiErrorMessage(requestError, t('detail.commentSubmitError'))
   } finally {
     if (!signal?.aborted) submittingComment.value = false
   }
@@ -195,8 +199,8 @@ async function toggleLike() {
       ? await unlikeFood(activeFoodId)
       : await likeFood(activeFoodId)
     if (!signal?.aborted) likeStatus.value = result
-  } catch {
-    if (!signal?.aborted) commentError.value = t('detail.likeError')
+  } catch (cause) {
+    if (!signal?.aborted) commentError.value = apiErrorMessage(cause, t('detail.likeError'))
   } finally {
     if (!signal?.aborted) liking.value = false
   }
@@ -252,7 +256,11 @@ watch(
   async (id) => {
     const foodIdValue = Number(id)
     shareOpen.value = false
+    checkinMode.value = false
+    checkinIdempotencyKey.value = crypto.randomUUID()
     detailController?.abort()
+    commentsController?.abort()
+    ++commentsSequence
     detailController = new AbortController()
     const signal = detailController.signal
     foodContext.clear()
@@ -260,7 +268,12 @@ watch(
     comments.value = []
     commentsPage.value = 0
     commentsTotal.value = 0
+    commentsLoading.value = false
     error.value = ''
+    if (!Number.isSafeInteger(foodIdValue) || foodIdValue <= 0) {
+      error.value = t('detail.notFound')
+      return
+    }
     try {
       const loaded = await getFood(foodIdValue, signal)
       if (signal.aborted) return
@@ -336,6 +349,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   visitController?.abort()
   detailController?.abort()
+  commentsController?.abort()
   foodContext.clear()
   foodLoadController?.abort()
   compactMediaQuery?.removeEventListener('change', syncCompactMobile)
@@ -509,7 +523,7 @@ onBeforeUnmount(() => {
         </form>
       </details>
       <p v-else class="comment-login-hint">
-        <RouterLink to="/login" :query="{ redirect: route.fullPath }">{{ t('detail.loginToComment') }}</RouterLink>
+        <RouterLink :to="{ path: '/login', query: { redirect: route.fullPath } }">{{ t('detail.loginToComment') }}</RouterLink>
       </p>
 
       <p v-if="commentError" class="form-error comment-message">{{ commentError }}</p>

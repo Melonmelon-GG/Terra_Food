@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { getFoodTagsForFood, updateMyFood, uploadImage } from '../api'
+import { apiErrorMessage } from '../apiError'
 import { useAuth } from '../auth'
+import { validCoordinate } from '../location'
 import {
   cacheDraftImage,
   clearDraft,
@@ -49,6 +51,9 @@ const tagsReady = ref(false)
 const tagsError = ref(false)
 const accountId = auth.currentUser.value?.id
 let active = true
+let hydratingTags = false
+let tagSequence = 0
+let tagsController: AbortController | undefined
 let uploadController: AbortController | undefined
 const selectedRegion = computed(() => props.regions.find((region) => region.id === form.regionId))
 
@@ -93,6 +98,7 @@ if (draft) {
 }
 
 function persistDraft() {
+  if (hydratingTags) return
   draftStored.value = saveDraft(DRAFT_KEY, {
     name: form.name,
     summary: form.summary,
@@ -114,6 +120,8 @@ watch(
 
 onBeforeUnmount(() => {
   active = false
+  ++tagSequence
+  tagsController?.abort()
   uploadController?.abort()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
@@ -140,6 +148,7 @@ function selectImage(event: Event) {
 async function submit() {
   if (saving.value) return
   error.value = ''
+  if (!validCoordinate(form.latitude, form.longitude)) { error.value = t('upload.coordinateRequired'); return }
   if (imageMode.value === 'replace' && !image.value && !form.imageUrl) { error.value = t('upload.imageNeedsReselect'); return }
   const revision = auth.getSessionRevision()
   const stillCurrent = () => active && revision === auth.getSessionRevision() && accountId === auth.currentUser.value?.id
@@ -162,24 +171,33 @@ async function submit() {
     emit('saved', updated)
   } catch (requestError) {
     if (!stillCurrent()) return
-    error.value = axios.isAxiosError(requestError)
-      ? requestError.response?.data?.message || t('profile.updateError')
-      : t('profile.updateError')
+    error.value = apiErrorMessage(requestError, t('profile.updateError'))
   } finally {
-    saving.value = false
+    uploadController = undefined
+    if (active) saving.value = false
   }
 }
 
 async function loadTags() {
   tagsError.value = false
   if (draft?.tagIds !== undefined) { tagsReady.value = true; return }
+  const sequence = ++tagSequence
+  tagsController?.abort()
+  tagsController = new AbortController()
+  const signal = tagsController.signal
   try {
-    const tags = await getFoodTagsForFood(props.food.id)
-    if (!active) return
+    const tags = await getFoodTagsForFood(props.food.id, signal)
+    if (!active || signal.aborted || sequence !== tagSequence) return
     if (saving.value) { tagsError.value = true; return }
+    hydratingTags = true
     form.tagIds = tags.map((tag) => tag.id)
     tagsReady.value = true
-  } catch { if (active) tagsError.value = true }
+    await nextTick()
+  } catch (cause) {
+    if (active && !signal.aborted && !axios.isCancel(cause) && sequence === tagSequence) tagsError.value = true
+  } finally {
+    hydratingTags = false
+  }
 }
 onMounted(loadTags)
 
