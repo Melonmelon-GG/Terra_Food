@@ -35,8 +35,16 @@ function applyUser(user: AuthUser | null) {
   currentUser.value = user
 }
 // 恢复失败后短时冷却，避免弱网下每次导航都重复打 /auth/me；
-// 冷却期过后仍会重试（不把“单次失败”升级成永久登出）。
+// 冷却期过后自动调度重试一次（不把“单次失败”升级成永久锁死）。
 const RESTORE_COOLDOWN_MS = 30_000
+let retryRestoreTimer: number | undefined
+
+function clearRetryRestoreTimer() {
+  if (retryRestoreTimer !== undefined) {
+    clearTimeout(retryRestoreTimer)
+    retryRestoreTimer = undefined
+  }
+}
 
 export function isAdminRole(role?: UserRole): boolean {
   return role === 'ADMIN' || role === 'SUB_ADMIN'
@@ -55,6 +63,7 @@ export function useAuth() {
     if (!force && now - lastRestoreAttemptAt < RESTORE_COOLDOWN_MS) {
       return
     }
+    clearRetryRestoreTimer()
     lastRestoreAttemptAt = now
 
     sessionConfirmed.value = false
@@ -75,8 +84,17 @@ export function useAuth() {
         if (isAxiosError(error) && error.response?.status === 401) {
           clearSession(false)
         } else {
-          // 网络故障不等于登出，保留当前身份并允许后续重试。
+          // 网络故障不等于登出，保留当前身份并在冷却期满后自动重试。
           sessionChecked = false
+          if (typeof window !== 'undefined') {
+            clearRetryRestoreTimer()
+            retryRestoreTimer = window.setTimeout(() => {
+              retryRestoreTimer = undefined
+              if (revision === sessionRevision.value && !sessionChecked && document.visibilityState !== 'hidden') {
+                void restoreSession(true)
+              }
+            }, RESTORE_COOLDOWN_MS + 100)
+          }
         }
       } finally {
         if (restoring?.revision === revision) restoring = undefined
@@ -87,6 +105,7 @@ export function useAuth() {
   }
 
   async function login(payload: LoginPayload) {
+    clearRetryRestoreTimer()
     const revision = ++sessionRevision.value
     sessionConfirmed.value = false
     const user = await requestLogin(payload)
@@ -112,6 +131,7 @@ export function useAuth() {
   }
 
   function clearSession(broadcast = true) {
+    clearRetryRestoreTimer()
     ++sessionRevision.value
     currentUser.value = null
     sessionConfirmed.value = true
