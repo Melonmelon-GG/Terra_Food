@@ -35,6 +35,7 @@
         LEFT JOIN food_checkin ci ON ci.comment_id = c.id AND ci.visibility = 'PUBLIC'
         WHERE c.food_id = #{foodId}
         ORDER BY c.created_at DESC, c.id DESC
+        LIMIT 200
     </select>
     <select id="findPageByFoodId" resultMap="foodCommentResultMap">
         SELECT c.id AS comment_id, c.food_id, c.content, c.created_at, ci.id AS checkin_id,

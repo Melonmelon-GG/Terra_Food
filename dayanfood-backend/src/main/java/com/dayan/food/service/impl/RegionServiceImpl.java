@@ -5,8 +5,6 @@ import com.dayan.food.entity.vo.RegionVO;
 import com.dayan.food.mapper.RegionMapper;
 import com.dayan.food.service.CityCenterService;
 import com.dayan.food.service.RegionService;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,9 +23,7 @@ public class RegionServiceImpl implements RegionService {
     }
 
     @Override
-    @Cacheable(cacheNames = "regions", key = "'all'")
-    @CacheEvict(cacheNames = "regions", allEntries = true)
-    @Transactional
+    @Transactional(readOnly = true)
     public List<RegionVO> list() {
         return regionMapper.findAll().stream()
                 .map(this::toVO)

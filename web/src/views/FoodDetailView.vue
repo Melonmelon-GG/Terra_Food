@@ -274,14 +274,13 @@ watch(
   { immediate: true },
 )
 
-// Independent scalar sources ignore same-account auth object replacements.
+// Reset draft and interaction state only when target dish or authenticated identity changes.
+let loadedStatusKey = ''
 watch(
-  [() => route.params.id, () => currentUser.value?.id, () => food.value?.id, () => auth.sessionRevision.value, () => auth.sessionConfirmed.value],
-  async ([id, , loadedId]) => {
-    const foodIdValue = Number(id)
+  [() => route.params.id, () => currentUser.value?.id, () => auth.sessionRevision.value],
+  () => {
     foodLoadController?.abort()
-    foodLoadController = new AbortController()
-    const signal = foodLoadController.signal
+    loadedStatusKey = ''
     statusLoading.value = true
     likeStatus.value = { likeCount: 0, likedByMe: false }
     favorited.value = null
@@ -292,7 +291,22 @@ watch(
     commentContent.value = ''
     commentError.value = ''
     collectionError.value = ''
-    if (loadedId !== foodIdValue || !auth.sessionConfirmed.value) return
+  },
+  { immediate: true },
+)
+
+// Fetch interaction status once confirmed for the current dish and identity.
+watch(
+  [() => route.params.id, () => currentUser.value?.id, () => food.value?.id, () => auth.sessionRevision.value, () => auth.sessionConfirmed.value],
+  async ([id, userId, loadedId]) => {
+    const foodIdValue = Number(id)
+    const statusKey = `${foodIdValue}:${userId ?? 'anon'}:${auth.sessionRevision.value}`
+    if (loadedId !== foodIdValue || !auth.sessionConfirmed.value || loadedStatusKey === statusKey) return
+    foodLoadController?.abort()
+    foodLoadController = new AbortController()
+    const signal = foodLoadController.signal
+    statusLoading.value = true
+    collectionError.value = ''
     // Failures in optional status endpoints must not erase successful responses.
     const results = await Promise.allSettled([
       getFoodLikeStatus(foodIdValue, signal),
@@ -300,6 +314,7 @@ watch(
       currentUser.value ? getWishlistStatus(foodIdValue, signal) : Promise.resolve({ listed: false }),
     ])
     if (signal.aborted) return
+    loadedStatusKey = statusKey
     statusLoading.value = false
     const [likes, favorite, wishlist] = results
     if (likes.status === 'fulfilled' && !liking.value) likeStatus.value = likes.value

@@ -5,7 +5,9 @@ import com.dayan.food.entity.po.AppUser;
 import com.dayan.food.mapper.AppUserMapper;
 import com.dayan.food.service.AbuseBudgetService;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -30,5 +32,24 @@ class AbuseBudgetServiceTests {
         var failure=new AbuseBudgetService.RateLimitException(42);
         assertEquals(429,failure.getStatusCode().value());
         assertEquals("42",failure.getHeaders().getFirst("Retry-After"));
+    }
+
+    @Test void RedisFailureMapsToServiceUnavailable503() {
+        var redis = mock(StringRedisTemplate.class);
+        var users = mock(AppUserMapper.class);
+        when(redis.execute(any(RedisScript.class), anyList(), anyString(), anyString()))
+                .thenThrow(new DataAccessResourceFailureException("redis down"));
+        var budget = new AbuseBudgetService(redis, users, 100, 600);
+        var ex = assertThrows(ResponseStatusException.class, () -> budget.captcha("127.0.0.1", "sess"));
+        assertEquals(503, ex.getStatusCode().value());
+    }
+
+    @Test void LoginSucceededRedisFailureMapsToServiceUnavailable503() {
+        var redis = mock(StringRedisTemplate.class);
+        var users = mock(AppUserMapper.class);
+        when(redis.delete(anyString())).thenThrow(new DataAccessResourceFailureException("redis down"));
+        var budget = new AbuseBudgetService(redis, users, 100, 600);
+        var ex = assertThrows(ResponseStatusException.class, () -> budget.loginSucceeded("dayan-food:budget:k"));
+        assertEquals(503, ex.getStatusCode().value());
     }
 }

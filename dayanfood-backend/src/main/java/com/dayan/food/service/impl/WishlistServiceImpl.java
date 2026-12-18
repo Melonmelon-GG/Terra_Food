@@ -1,5 +1,6 @@
 package com.dayan.food.service.impl;
 
+import com.dayan.food.cache.DiscoveryVersion;
 import com.dayan.food.entity.po.AppUser;
 import com.dayan.food.entity.po.WishlistItem;
 import com.dayan.food.entity.vo.FoodVO;
@@ -11,9 +12,15 @@ import com.dayan.food.mapper.AppUserMapper;
 import com.dayan.food.mapper.FoodMapper;
 import com.dayan.food.mapper.WishlistMapper;
 import com.dayan.food.service.WishlistService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.text.Normalizer;
@@ -30,7 +37,9 @@ public class WishlistServiceImpl implements WishlistService {
     private static final Set<String> STOP_WORDS =
             Set.of("想吃", "想尝", "尝尝", "一道", "当地", "特色", "菜品", "美食", "的", "菜");
 
-    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dayan.food.cache.DiscoveryVersion versions;
+    private final @Nullable DiscoveryVersion versions;
+    private final boolean cacheEnabled;
+    private final @Nullable TransactionTemplate txTemplate;
     private final java.util.Map<String,MatchEntry> matchCache=new java.util.LinkedHashMap<>(256,0.75f,true);
     private record MatchEntry(long expires,List<WishlistMatchVO> matches){}
     private final WishlistMapper wishlistMapper;
@@ -42,9 +51,24 @@ public class WishlistServiceImpl implements WishlistService {
             AppUserMapper appUserMapper,
             FoodMapper foodMapper
     ) {
+        this(wishlistMapper, appUserMapper, foodMapper, null, null, true);
+    }
+
+    @Autowired
+    public WishlistServiceImpl(
+            WishlistMapper wishlistMapper,
+            AppUserMapper appUserMapper,
+            FoodMapper foodMapper,
+            @Nullable DiscoveryVersion versions,
+            @Nullable PlatformTransactionManager transactionManager,
+            @Value("${app.discovery-cache.enabled:true}") boolean cacheEnabled
+    ) {
         this.wishlistMapper = wishlistMapper;
         this.appUserMapper = appUserMapper;
         this.foodMapper = foodMapper;
+        this.versions = versions;
+        this.txTemplate = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+        this.cacheEnabled = cacheEnabled;
     }
 
     @Override
@@ -73,8 +97,14 @@ public class WishlistServiceImpl implements WishlistService {
     }
 
     @Override
-    @Transactional
     public WishlistItemVO create(String content, Long foodId, String username) {
+        WishlistItem saved = txTemplate != null
+                ? txTemplate.execute(status -> insertWishlistItem(content, foodId, username))
+                : insertWishlistItem(content, foodId, username);
+        return toVO(saved);
+    }
+
+    private WishlistItem insertWishlistItem(String content, Long foodId, String username) {
         AppUser user = requireUser(username);
         String value = content == null ? "" : content.trim();
         if (foodId != null) {
@@ -95,7 +125,7 @@ public class WishlistServiceImpl implements WishlistService {
         if (wishlistMapper.insertIgnore(item) == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "这条想吃内容已经在清单中");
         }
-        return toVO(item);
+        return item;
     }
 
     @Override
@@ -119,11 +149,18 @@ public class WishlistServiceImpl implements WishlistService {
         Set<String> itemTokens=tokens(item.getContent());
         if(itemTokens.isEmpty())return toVO(item,List.of());
         // Do not acquire a second connection while a write owns the actor row.
-        boolean useCache=versions!=null&&!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive();
-        long version=useCache?versions.current():0;
-        String key=item.getUserId()+":"+item.getId()+":"+version+":"+item.getNormalizedContent();
-        if(useCache){synchronized(matchCache){var hit=matchCache.get(key);if(hit!=null&&hit.expires()>System.nanoTime())return toVO(item,hit.matches());}}
-        String wish=compact(item.getContent());
+        boolean useCache = cacheEnabled && versions != null && !TransactionSynchronizationManager.isActualTransactionActive();
+        long version = useCache ? versions.current() : 0;
+        String wish = compact(item.getContent());
+        String key = version + ":" + (item.getNormalizedContent() == null ? wish : item.getNormalizedContent());
+        if (useCache) {
+            synchronized (matchCache) {
+                var hit = matchCache.get(key);
+                if (hit != null && hit.expires() > System.nanoTime()) {
+                    return toVO(item, hit.matches());
+                }
+            }
+        }
         var best=new java.util.ArrayList<WishlistMatchVO>(MAX_MATCHES+1);
         Comparator<WishlistMatchVO> ordering=Comparator.comparingInt(WishlistMatchVO::score).reversed()
                 .thenComparing(match->match.food().id(),Comparator.reverseOrder());
