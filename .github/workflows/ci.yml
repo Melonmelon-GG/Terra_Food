@@ -59,22 +59,22 @@ jobs:
         working-directory: dayanfood-backend
         run: mvn --batch-mode --no-transfer-progress verify
 
-      - name: Initialize MySQL schema and run real MySQL flow tests
+      - name: Initialize MySQL schema via Flyway and run real MySQL flow tests
         working-directory: dayanfood-backend
         env:
           RUN_MYSQL_FLOW_TESTS: "true"
-          DB_URL: "jdbc:mysql://127.0.0.1:3306/dayan_food?useSSL=false&allowPublicKeyRetrieval=true&useAffectedRows=true"
+          MIGRATION_DB_URL: "jdbc:mysql://127.0.0.1:3306/terra_audit_mig?useSSL=false&allowPublicKeyRetrieval=true&useAffectedRows=true"
+          DB_URL: "jdbc:mysql://127.0.0.1:3306/terra_audit_mig?useSSL=false&allowPublicKeyRetrieval=true&useAffectedRows=true"
           DB_USERNAME: root
           DB_PASSWORD: ci-mysql-root-password
         run: |
           mysql_cid=$(docker ps -qf ancestor=mysql:8.4 | head -n 1)
-          for f in $(ls -v src/main/resources/db/migration/V*.sql); do
-            if [ -n "$mysql_cid" ]; then
-              docker exec -i "$mysql_cid" mysql --default-character-set=utf8mb4 -u root -pci-mysql-root-password dayan_food < "$f"
-            else
-              mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -pci-mysql-root-password dayan_food < "$f"
-            fi
-          done
+          if [ -n "$mysql_cid" ]; then
+            docker exec "$mysql_cid" mysql -u root -pci-mysql-root-password -e "CREATE DATABASE IF NOT EXISTS terra_audit_mig CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+          else
+            mysql -h 127.0.0.1 -P 3306 -u root -pci-mysql-root-password -e "CREATE DATABASE IF NOT EXISTS terra_audit_mig CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+          fi
+          mvn --batch-mode --no-transfer-progress -Dtest=LegacyOwnershipUpgradeMysqlTests test
           mvn --batch-mode --no-transfer-progress -Dtest=CollectionMysqlTests test
 
   frontend:
