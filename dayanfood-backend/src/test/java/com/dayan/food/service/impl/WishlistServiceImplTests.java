@@ -97,12 +97,50 @@ class WishlistServiceImplTests {
 
     @Test
     void createDoesNotAcquireSecondConnectionForVersionCache() {
-        var versions=mock(com.dayan.food.cache.DiscoveryVersion.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"versions",versions);
+        var versions = mock(com.dayan.food.cache.DiscoveryVersion.class);
+        var wired = new WishlistServiceImpl(wishlistMapper, appUserMapper, foodMapper, versions, null, true);
         when(wishlistMapper.insertIgnore(org.mockito.ArgumentMatchers.any(WishlistItem.class))).thenReturn(1);
-        when(foodMapper.findMatchingCandidates(org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.eq(200))).thenReturn(List.of());
-        assertTrue(service.create("酸汤鱼",null,USERNAME).matches().isEmpty());
+        when(foodMapper.findMatchingCandidates(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.eq(200))).thenReturn(List.of());
+        assertTrue(wired.create("酸汤鱼", null, USERNAME).matches().isEmpty());
         verifyNoInteractions(versions);
+    }
+
+    @Test
+    void matchCacheIsSharedAcrossDifferentUsersForSameNormalizedContent() {
+        com.dayan.food.support.TestActors.clear();
+        var versions = mock(com.dayan.food.cache.DiscoveryVersion.class);
+        when(versions.current()).thenReturn(7L);
+        var cachedService = new WishlistServiceImpl(wishlistMapper, appUserMapper, foodMapper, versions, null, true);
+
+        WishlistItem itemA = mock(WishlistItem.class);
+        when(itemA.getContent()).thenReturn("想吃酸汤鱼");
+        when(itemA.getNormalizedContent()).thenReturn("酸汤鱼");
+        when(itemA.getSourceFoodId()).thenReturn(null);
+        when(itemA.getId()).thenReturn(10L);
+        when(itemA.getCreatedAt()).thenReturn(LocalDateTime.now());
+
+        WishlistItem itemB = mock(WishlistItem.class);
+        when(itemB.getContent()).thenReturn("想吃酸汤鱼");
+        when(itemB.getNormalizedContent()).thenReturn("酸汤鱼");
+        when(itemB.getSourceFoodId()).thenReturn(null);
+        when(itemB.getId()).thenReturn(99L);
+        when(itemB.getCreatedAt()).thenReturn(LocalDateTime.now());
+
+        var candidate = food(21L, "凯里酸汤鱼", "鱼", "贵州", "凯里");
+        com.dayan.food.support.TestActors.bind(appUserMapper, "userA", 11L, com.dayan.food.entity.enums.UserRole.USER);
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        when(wishlistMapper.findPageByUserId(11L, 0, 50)).thenReturn(List.of(itemA));
+        when(foodMapper.findMatchingCandidates(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.eq(200)))
+                .thenReturn(List.of(candidate));
+        assertEquals(1, cachedService.list("userA").getFirst().matches().size());
+
+        com.dayan.food.support.TestActors.bind(appUserMapper, "userB", 22L, com.dayan.food.entity.enums.UserRole.USER);
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        when(wishlistMapper.findPageByUserId(22L, 0, 50)).thenReturn(List.of(itemB));
+        assertEquals(1, cachedService.list("userB").getFirst().matches().size());
+
+        verify(foodMapper, org.mockito.Mockito.times(1))
+                .findMatchingCandidates(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.eq(200));
     }
 
     private static AppUser activeUser() {

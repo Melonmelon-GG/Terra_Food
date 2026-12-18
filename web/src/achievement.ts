@@ -4,6 +4,7 @@ import { getAchievementNotifications, markAchievementNotificationRead } from './
 import type { Achievement } from './types'
 
 const notifications = ref<Achievement[]>([])
+const dismissingIds = new Set<number>()
 let loading: Promise<void> | undefined
 let generation = 0
 let lastLoadedAt = 0
@@ -34,10 +35,15 @@ export function useAchievementNotifications() {
   }
 
   async function dismiss(achievementId: number) {
+    if (dismissingIds.has(achievementId)) return
+    dismissingIds.add(achievementId)
     const requestedGeneration = generation
     try {
       await markAchievementNotificationRead(achievementId)
+    } catch {
+      // Dismiss UI state even if marking read fails transiently.
     } finally {
+      dismissingIds.delete(achievementId)
       if (requestedGeneration === generation) {
         notifications.value = notifications.value.filter((achievement) => achievement.id !== achievementId)
       }

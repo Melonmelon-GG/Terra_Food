@@ -34,18 +34,22 @@ function toggle(tag: FoodTag) {
 }
 
 async function add(type: FoodTag['type']) {
-  if (props.disabled || loading.value || creating.value) return
+  if (props.disabled || loading.value || creating.value || controller.signal.aborted) return
   const name = draftNames.value[type].trim()
   if (!name) return
   creating.value = type
   error.value = ''
   try {
     const tag = await createFoodTag({ type, name })
-    tags.value.push(tag)
+    if (controller.signal.aborted) return
+    if (!tags.value.some((item) => item.id === tag.id)) tags.value.push(tag)
     draftNames.value[type] = ''
     toggle(tag)
-  } catch (reason) { error.value = apiErrorMessage(reason, t('tagPicker.createFailed')) }
-  finally { creating.value = undefined }
+  } catch (reason) {
+    if (!controller.signal.aborted) error.value = apiErrorMessage(reason, t('tagPicker.createFailed'))
+  } finally {
+    if (!controller.signal.aborted) creating.value = undefined
+  }
 }
 
 onMounted(async () => {

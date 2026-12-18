@@ -149,7 +149,7 @@ Administrators and sub-administrators can maintain community content through the
 | Web frontend | Vue 3, TypeScript, Vite, Leaflet, vue-i18n | Map, catalog, profiles, dashboard, music, and chat interface |
 | Business backend | Java 21, Spring Boot, Spring Security, MyBatis | Authentication, permissions, dishes, interactions, reviews, and Agent gateway |
 | Data and sessions | MySQL, Flyway, Redis | Business records, database migrations, caching, and login sessions |
-| Optional Agent | Python, FastAPI, LangChain, MCP, Milvus, FastEmbed | Model conversations, business tools, and conversation memory |
+| Optional Agent | Python, FastAPI, LangChain, MCP | Model conversations and business tools |
 | Development checks | GitHub Actions | Backend tests, frontend type-checking and builds, Python syntax/import checks, and Compose validation |
 
 <details>
@@ -311,11 +311,9 @@ Complete setup A first. Running the Agent in Docker does not require Python on t
 | --- | --- |
 | `MYSQL_ROOT_PASSWORD` | Keep it consistent with the existing local MySQL password; do not change it arbitrarily |
 | `AGENT_INTERNAL_TOKEN` | Generate a strong random internal token, preferably at least 32 characters; Java and Agent values must match |
-| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Credentials for the local vector-storage dependency; replace the placeholders |
 | `OPENAI_API_KEY` | API key for your chosen OpenAI-compatible model service |
 | `OPENAI_BASE_URL` | Endpoint matching that key; configure it for non-default providers |
 | `AGENT_MODEL` | A model ID actually supported by that endpoint; the template value is not universal |
-| `EMBEDDING_MODEL` | Defaults to `BAAI/bge-small-zh-v1.5`; the first use may download model files |
 | `AGENT_PERSONA` | Optional; leave blank to use the built-in Yu persona, or set it to override the persona |
 
 **2. Start the containers from the repository root**
@@ -325,7 +323,7 @@ docker compose --profile agent up -d --build
 docker compose --profile agent ps
 ```
 
-Alongside MySQL and Redis, this starts Agent API, MCP, Milvus, etcd, and MinIO. Initial image pulls, Python dependency builds, and embedding-model downloads can take time. A running container does not necessarily mean all its dependencies are ready.
+Alongside MySQL and Redis, this starts Agent API and MCP. Initial image pulls and Python dependency builds can take time. A running container does not necessarily mean all its dependencies are ready.
 
 **3. Configure the Agent connection for Java and restart it**
 
@@ -342,11 +340,11 @@ MCP calls the host's Java backend at `http://host.docker.internal:8080` by defau
 
 ```powershell
 # Run from the repository root. Review and redact logs before sharing them.
-docker compose --profile agent logs --tail=100 agent-api agent-mcp milvus
+docker compose --profile agent logs --tail=100 agent-api agent-mcp
 Invoke-RestMethod http://127.0.0.1:8090/health
 ```
 
-`/health` only confirms that Agent API responds; it does not validate the model key, MCP tools, or vector memory. Complete a conversation on the website as well. After editing Agent source code, rerun the startup command with `--build`; the current Compose setup does not mount source files for hot reload.
+`/health` only confirms that Agent API responds; it does not validate the model key or MCP tools. Complete a conversation on the website as well. After editing Agent source code, rerun the startup command with `--build`; the current Compose setup does not mount source files for hot reload.
 
 </details>
 

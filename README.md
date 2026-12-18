@@ -149,7 +149,7 @@ Terra Food 是面向《明日方舟》玩家与地方美食爱好者的地图式
 | Web 前端 | Vue 3、TypeScript、Vite、Leaflet、vue-i18n | 地图、图鉴、个人主页、后台、音乐与对话界面 |
 | 业务后端 | Java 21、Spring Boot、Spring Security、MyBatis | 登录与权限、菜品、互动、审核、Agent 网关 |
 | 数据与会话 | MySQL、Flyway、Redis | 业务数据、数据库迁移、缓存与登录会话 |
-| 可选 Agent | Python、FastAPI、LangChain、MCP、Milvus、FastEmbed | 模型对话、业务工具调用、对话记忆 |
+| 可选 Agent | Python、FastAPI、LangChain、MCP | 模型对话、业务工具调用 |
 | 开发检查 | GitHub Actions | 后端测试、前端类型检查与构建、Python 语法及导入检查、Compose 配置校验 |
 
 <details>
@@ -325,11 +325,9 @@ VITE_BACKEND_TARGET=http://127.0.0.1:8080
 | 管理员 | `INITIAL_ADMIN_USERNAME`，未配置时为 `admin` |
 | `MYSQL_ROOT_PASSWORD` | 保持与现有本地 MySQL 密码一致，不要随意更改 |
 | `AGENT_INTERNAL_TOKEN` | 自行生成的强随机内部令牌，建议至少 32 个字符；Java 与 Agent 必须一致 |
-| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | 本地向量存储依赖的访问凭据，替换模板占位值 |
 | `OPENAI_API_KEY` | 你选择的 OpenAI 兼容模型服务密钥 |
 | `OPENAI_BASE_URL` | 与密钥对应的接口地址；使用非默认供应商时需要按供应商填写 |
 | `AGENT_MODEL` | 该接口实际支持的模型 ID，不要默认模板值适用于所有供应商 |
-| `EMBEDDING_MODEL` | 默认 `BAAI/bge-small-zh-v1.5`；首次使用可能下载模型文件 |
 | `AGENT_PERSONA` | 可选；留空使用内置“余”人物卡，填写则覆盖默认人格 |
 
 **2. 从仓库根目录启动相关容器**
@@ -339,7 +337,7 @@ docker compose --profile agent up -d --build
 docker compose --profile agent ps
 ```
 
-此方案在 MySQL / Redis 之外启动 Agent API、MCP、Milvus、etcd 和 MinIO。首次拉取镜像、构建 Python 依赖与下载嵌入模型可能需要较长时间；容器显示运行中也不等于所有依赖已经可用。
+此方案在 MySQL / Redis 之外启动 Agent API 与 MCP。首次拉取镜像与构建 Python 依赖可能需要较长时间；容器显示运行中也不等于所有依赖已经可用。
 
 **3. 为 Java 配置 Agent 连接并重启**
 
@@ -356,11 +354,11 @@ MCP 默认通过 `http://host.docker.internal:8080` 回访宿主机 Java 后端�
 
 ```powershell
 # 从仓库根目录检查日志；分享日志前先检查并隐藏敏感信息。
-docker compose --profile agent logs --tail=100 agent-api agent-mcp milvus
+docker compose --profile agent logs --tail=100 agent-api agent-mcp
 Invoke-RestMethod http://127.0.0.1:8090/health
 ```
 
-`/health` 仅用于确认 Agent API 响应，不能证明模型密钥、MCP 工具和向量记忆全部可用；还需在网站实际完成一次对话。修改 Agent 源码后需重新执行带 `--build` 的启动命令，当前 Compose 没有配置源码热更新挂载。
+`/health` 仅用于确认 Agent API 响应，不能证明模型密钥和 MCP 工具全部可用；还需在网站实际完成一次对话。修改 Agent 源码后需重新执行带 `--build` 的启动命令，当前 Compose 没有配置源码热更新挂载。
 
 </details>
 

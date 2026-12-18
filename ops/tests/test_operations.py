@@ -112,10 +112,19 @@ class ReleaseTests(PrivateWorkspace):
         args = self.arguments()
         args.deployed.write_text('previous deployed marker')
         with self.controlled_apply(args, healthy=False):
-            with self.assertRaises(RuntimeError): release.apply(args)
+            with self.assertRaisesRegex(RuntimeError, 'RuntimeError'): release.apply(args)
         self.assertEqual(args.deployed.read_text(), 'previous deployed marker')
         with self.controlled_apply(args): release.apply(args)
         self.assertEqual(json.loads(args.deployed.read_text())['revision'], 'a' * 40)
+
+    def test_runtime_config_drift_during_apply_fails_fast(self):
+        args = self.arguments()
+        with self.controlled_apply(args), \
+             patch.object(release, 'validate_runtime', side_effect=[RUNTIME, RUNTIME, {**RUNTIME, 'AGENT_MODEL': 'changed'}]), \
+             patch.object(release.time, 'sleep') as sleep_mock:
+            with self.assertRaisesRegex(RuntimeError, 'RuntimeConfigurationChangedDuringRelease'):
+                release.apply(args)
+        sleep_mock.assert_not_called()
 
     def test_agent_or_mcp_failure_never_marks_html_only_release_successful(self):
         for service in ('agent-api', 'agent-mcp'):
@@ -353,6 +362,26 @@ class GuardianTests(PrivateWorkspace):
             self.assertEqual(guardian.main(), 0); collector.assert_not_called(); recovery.assert_not_called()
         status = json.loads((self.root / 'status.json').read_text())
         self.assertEqual(status['status'], 'maintenance'); self.assertEqual(status['reason'], 'maintenance_lock'); self.assertGreater(status['expires_at'], 10000)
+
+    def test_missing_container_ip_does_not_probe_localhost(self):
+        containers = [{'Name': '/terrafood-' + name, 'Id': name, 'State': {'Running': True,
+            'StartedAt': '2026-09-20T00:00:00Z'}, 'NetworkSettings': {'Networks': {}}}
+            for name in guardian.NAMES]
+        def command(args, *unused):
+            if args[1] == 'inspect': return 0, json.dumps(containers)
+            if args[1] == 'info': return 0, 'unit-daemon'
+            if args[2] == 'terrafood-mysql': return 0, '1'
+            if args[2] == 'terrafood-redis': return 0, 'PONG'
+            raise AssertionError('unexpected command: ' + repr(args))
+        with patch.object(guardian, 'command', side_effect=command), \
+             patch.object(guardian, 'http', return_value={'ok': True}), \
+             patch.object(guardian.socket, 'create_connection', side_effect=AssertionError('must not probe empty IP')), \
+             patch.object(guardian.shutil, 'disk_usage', return_value=SimpleNamespace(free=10*1024**3, total=100*1024**3)), \
+             patch.object(guardian.os, 'statvfs', return_value=SimpleNamespace(f_favail=90, f_files=100)):
+            snapshot = guardian.collect()
+        self.assertFalse(snapshot['checks']['agent-mcp']['ok'])
+        self.assertFalse(snapshot['checks']['agent-api']['ok'])
+        self.assertFalse(snapshot['checks']['backend']['ok'])
 
 
 if __name__ == '__main__':

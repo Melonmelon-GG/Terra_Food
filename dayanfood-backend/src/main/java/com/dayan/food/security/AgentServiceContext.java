@@ -3,6 +3,7 @@ package com.dayan.food.security;
 import com.dayan.food.entity.po.AppUser;
 import com.dayan.food.mapper.AppUserMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,6 +28,9 @@ public final class AgentServiceContext {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8))+"."+signature(payload);
     }
     public AppUser verify(String context, String subject) {
+        if (secret.length() < 32) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Agent 身份凭据未配置");
+        }
         try {
             String[] parts=context.split("\\.", -1);
             if (parts.length!=2) throw new IllegalArgumentException();
@@ -41,8 +45,12 @@ public final class AgentServiceContext {
             if (user==null || !user.isActive() || !subject.equals(user.getSubjectId())
                     || user.getAuthVersion()!=Long.parseLong(fields[2])) throw new IllegalArgumentException();
             return user;
+        } catch (ResponseStatusException error) {
+            throw error;
+        } catch (DataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Agent 服务暂时不可用", error);
         } catch (Exception error) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Agent 身份上下文已失效");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Agent 身份上下文已失效");
         }
     }
     private String signature(String payload) {

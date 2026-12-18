@@ -22,8 +22,10 @@ def command(args, timeout=12):
     try:
         if args[0] == 'docker':
             # Snap's privileged launcher is incompatible with NoNewPrivileges.
-            # Use its existing CLI directly against the local daemon socket.
-            args = ['/snap/docker/current/bin/docker', '--host', 'unix:///var/run/docker.sock'] + args[1:]
+            # Use its existing CLI directly against the local daemon socket when present.
+            snap_docker = '/snap/docker/current/bin/docker'
+            docker_bin = snap_docker if os.path.exists(snap_docker) else (shutil.which('docker') or 'docker')
+            args = [docker_bin, '--host', 'unix:///var/run/docker.sock'] + args[1:]
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout
     except (OSError, subprocess.TimeoutExpired):
@@ -83,21 +85,29 @@ def collect():
         return {'ok': rc == 0 and out.strip() == 'PONG'}
 
     def tcp(host, port):
+        if not host:
+            return {'ok': False, 'error': 'missing_container_ip'}
         try:
             with socket.create_connection((host, port), timeout=4):
                 return {'ok': True}
         except OSError:
             return {'ok': False}
 
+    def container_http(name, port, suffix, kind='html'):
+        host = ip(name)
+        if not host:
+            return {'ok': False, 'error': 'missing_container_ip'}
+        return http('http://'+host+':'+str(port)+suffix, kind)
+
     jobs = {
         'mysql': db, 'redis': redis,
-        'backend': lambda: http('http://'+ip('backend')+':8080'+CATALOG, 'catalog'),
+        'backend': lambda: container_http('backend', 8080, CATALOG, 'catalog'),
         'web': lambda: http('http://127.0.0.1:8180/'),
         'proxy_api': lambda: http('http://127.0.0.1:8180'+CATALOG, 'catalog'),
         'public': lambda: http('https://terrafood.liujuan.xyz/'),
         'public_api': lambda: http('https://terrafood.liujuan.xyz'+CATALOG, 'catalog'),
         'tunnel': lambda: http('http://127.0.0.1:20241/ready', 'ready'),
-        'agent-api': lambda: http('http://'+ip('agent-api')+':8090/health', 'agent'),
+        'agent-api': lambda: container_http('agent-api', 8090, '/health', 'agent'),
         'agent-mcp': lambda: tcp(ip('agent-mcp'), 8091),
     }
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:

@@ -13,13 +13,15 @@ async function dismiss() {
   const achievement = activeAchievement.value
   if (!achievement) return
   window.clearTimeout(dismissTimer)
+  dismissTimer = undefined
   await achievementNotifications.dismiss(achievement.id)
 }
 
 watch(activeAchievement, (achievement) => {
   window.clearTimeout(dismissTimer)
+  dismissTimer = undefined
   if (achievement) {
-    dismissTimer = window.setTimeout(dismiss, 7000)
+    dismissTimer = window.setTimeout(() => { void dismiss() }, 7000)
   }
 }, { immediate: true })
 

@@ -1,13 +1,11 @@
 package com.dayan.food.service.impl;
 
-import com.dayan.food.cache.CacheInvalidator;
 import com.dayan.food.entity.enums.FoodReviewStatus;
 import com.dayan.food.mapper.*;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mybatis.spring.SqlSessionFactoryBean;
-import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -50,7 +48,7 @@ class LegacyOwnershipUpgradeMysqlTests {
    var foods=session.getMapper(FoodMapper.class);var users=session.getMapper(AppUserMapper.class);
    assertNull(foods.findOwnedById(foodId,newId));assertTrue(foods.findMinePage(newId,0,20).isEmpty());assertEquals(0,foods.countMine(newId));
    assertEquals(0,foods.updateOwnedDetails(foodId,newId,"Stolen",null,BigDecimal.ONE,BigDecimal.ONE,"","summary","story","ingredients",null,null,FoodReviewStatus.PENDING,null));
-   var service=new FoodServiceImpl(foods,session.getMapper(RegionMapper.class),users,new ConcurrentMapCacheManager(),new CacheInvalidator());
+   var service=new FoodServiceImpl(foods,session.getMapper(RegionMapper.class),users);
    assertNull(service.detail(foodId).creator().id(),"Public snapshot must not link A's dish to current same-name B");
    session.rollback();
   }
