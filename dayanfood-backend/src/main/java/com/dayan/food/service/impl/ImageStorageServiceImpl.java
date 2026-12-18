@@ -16,6 +16,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
@@ -131,6 +133,7 @@ public class ImageStorageServiceImpl implements ImageStorageService {
 
             temporary = Files.createTempFile(uploadDirectory, ".upload-", ".tmp");
             Files.write(temporary, content);
+            setWorldReadableIfPosix(temporary);
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
             stored = target;
             Path rollbackFile = target;
@@ -204,6 +207,12 @@ public class ImageStorageServiceImpl implements ImageStorageService {
         if (url == null || !url.startsWith("/uploads/")) return;
         Path target = uploadDirectory.resolve(url.substring("/uploads/".length())).normalize();
         if (target.startsWith(uploadDirectory)) Files.deleteIfExists(target);
+    }
+
+    private static void setWorldReadableIfPosix(Path path) throws IOException {
+        if (Files.getFileStore(path).supportsFileAttributeView(PosixFileAttributeView.class)) {
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"));
+        }
     }
 
     private String getExtension(String filename) {
