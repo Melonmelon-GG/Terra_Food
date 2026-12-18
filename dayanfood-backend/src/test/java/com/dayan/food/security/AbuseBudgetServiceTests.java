@@ -43,4 +43,13 @@ class AbuseBudgetServiceTests {
         var ex = assertThrows(ResponseStatusException.class, () -> budget.captcha("127.0.0.1", "sess"));
         assertEquals(503, ex.getStatusCode().value());
     }
+
+    @Test void LoginSucceededRedisFailureMapsToServiceUnavailable503() {
+        var redis = mock(StringRedisTemplate.class);
+        var users = mock(AppUserMapper.class);
+        when(redis.delete(anyString())).thenThrow(new DataAccessResourceFailureException("redis down"));
+        var budget = new AbuseBudgetService(redis, users, 100, 600);
+        var ex = assertThrows(ResponseStatusException.class, () -> budget.loginSucceeded("dayan-food:budget:k"));
+        assertEquals(503, ex.getStatusCode().value());
+    }
 }

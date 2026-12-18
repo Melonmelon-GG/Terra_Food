@@ -59,6 +59,15 @@ class FoodTagVisibilityTests {
         verify(tags, never()).insertLinks(anyLong(), anyList());
     }
 
+    @Test
+    void nullOnlyTagListSkipsGovernanceLockAndInserts() {
+        TestActors.bind(users, "owner", 1L, UserRole.USER);
+        service.replaceFoodTags(9L, java.util.Collections.singletonList(null), "owner");
+        verify(tags).deleteLinks(9L);
+        verify(tags, never()).lockGovernance();
+        verify(tags, never()).insertLinks(anyLong(), anyList());
+    }
+
     FoodTagVO tag(long id, String status, Long target) {
         return new FoodTagVO(id, "TASTE", "t" + id, status, target, 0, 1L, null, null);
     }

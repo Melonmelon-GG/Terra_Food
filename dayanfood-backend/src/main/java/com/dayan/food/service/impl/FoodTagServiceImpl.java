@@ -167,13 +167,15 @@ public class FoodTagServiceImpl implements FoodTagService {
     @Transactional
     public void replaceFoodTags(Long foodId, List<Long> tagIds, String username) {
         var user = requireUser(username);
-        if (tagIds == null || tagIds.isEmpty()) {
+        List<Long> cleaned = tagIds == null ? List.of()
+                : tagIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (cleaned.isEmpty()) {
             mapper.deleteLinks(foodId);
             clearDiscovery();
             return;
         }
         mapper.lockGovernance();
-        Map<Long, FoodTagVO> canonical = resolveCanonicalTags(tagIds);
+        Map<Long, FoodTagVO> canonical = resolveCanonicalTags(cleaned);
         if (canonical.size() > 30) {
             throw new IllegalArgumentException("每道菜最多选择 30 个标签");
         }
@@ -190,7 +192,9 @@ public class FoodTagServiceImpl implements FoodTagService {
         }
         List<Long> ids = canonical.keySet().stream().sorted().toList();
         mapper.deleteLinks(foodId);
-        mapper.insertLinks(foodId, ids);
+        if (!ids.isEmpty()) {
+            mapper.insertLinks(foodId, ids);
+        }
         clearDiscovery();
     }
 

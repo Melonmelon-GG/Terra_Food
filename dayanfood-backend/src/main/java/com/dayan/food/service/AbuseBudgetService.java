@@ -59,7 +59,13 @@ public class AbuseBudgetService {
         }
         if (result == null) throw unavailable(null);
     }
-    public void loginSucceeded(String key) { redis.delete(key); }
+    public void loginSucceeded(String key) {
+        try {
+            redis.delete(key);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
     public void mail(String address, String target) {
         require("mail:ip:" + digest(address), 10, Duration.ofHours(1));
         require("mail:target:" + digest(normalize(target)), 5, Duration.ofHours(1));
