@@ -6,13 +6,23 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 function fail(message) { throw new Error(message) }
-const config = JSON.parse(readFileSync('/run/secrets/terra_frontend_config', 'utf8'))
+const configPath = process.env.TERRA_FRONTEND_CONFIG || '/run/secrets/terra_frontend_config'
+const rawConfig = JSON.parse(readFileSync(configPath, 'utf8'))
 const allowed = ['schema', 'map_provider', 'tianditu_key', 'api_base_url']
-if (Object.keys(config).some(key => !allowed.includes(key)) || config.schema !== 1) fail('Invalid public build configuration')
-if (!['tianditu', 'osm'].includes(config.map_provider)) fail('Explicit map provider required')
-if (config.map_provider === 'tianditu' && (!/^[a-fA-F0-9]{32}$/.test(config.tianditu_key) || new Set(config.tianditu_key).size === 1)) fail('Browser map key required')
-if (config.map_provider === 'osm' && config.tianditu_key) fail('OSM mode must not carry a map key')
-if (!/^\/[A-Za-z0-9_/-]+$/.test(config.api_base_url) || config.api_base_url.includes('//')) fail('Same-origin API path required')
+if (Object.keys(rawConfig).some(key => !allowed.includes(key)) || rawConfig.schema !== 1) fail('Invalid public build configuration')
+if (!['tianditu', 'osm'].includes(rawConfig.map_provider)) fail('Explicit map provider required')
+const tiandituKey = rawConfig.tianditu_key ?? ''
+const apiBaseUrl = rawConfig.api_base_url ?? '/api'
+if (typeof tiandituKey !== 'string') fail('Invalid map key')
+if (rawConfig.map_provider === 'tianditu' && (!/^[a-fA-F0-9]{32}$/.test(tiandituKey) || new Set(tiandituKey).size === 1)) fail('Browser map key required')
+if (rawConfig.map_provider === 'osm' && tiandituKey) fail('OSM mode must not carry a map key')
+if (typeof apiBaseUrl !== 'string' || !/^\/[A-Za-z0-9_/-]+$/.test(apiBaseUrl) || apiBaseUrl.includes('//')) fail('Same-origin API path required')
+const config = {
+  schema: 1,
+  map_provider: rawConfig.map_provider,
+  tianditu_key: tiandituKey,
+  api_base_url: apiBaseUrl.replace(/\/+$/, ''),
+}
 const canonical = JSON.stringify(Object.fromEntries(Object.entries(config).sort(([a], [b]) => a.localeCompare(b))))
 const fingerprint = createHash('sha256').update(canonical).digest('hex')
 if (fingerprint !== process.env.FRONTEND_CONFIG_SHA256) fail('Build configuration fingerprint mismatch')

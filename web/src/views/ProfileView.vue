@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import axios from 'axios'
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -130,10 +129,11 @@ async function saveCheckin(item: FoodCheckin) {
   checkinError.value = ''
   try {
     await updateMyCheckin(item.id, { ...checkinDraft.value, note: checkinDraft.value.note.trim() || undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai' })
+    if (!active) return
     checkinEditing.value = undefined
     await refreshCheckins()
-  } catch (cause) { checkinError.value = apiErrorMessage(cause, t('audit.checkinUpdateError')) }
-  finally { checkinSaving.value = undefined }
+  } catch (cause) { if (active) checkinError.value = apiErrorMessage(cause, t('audit.checkinUpdateError')) }
+  finally { if (active) checkinSaving.value = undefined }
 }
 
 async function removeCheckin(item: FoodCheckin) {
@@ -141,9 +141,13 @@ async function removeCheckin(item: FoodCheckin) {
   ++checkinSequence
   checkinSaving.value = item.id
   checkinError.value = ''
-  try { await deleteMyCheckin(item.id, item.version); await refreshCheckins() }
-  catch (cause) { checkinError.value = apiErrorMessage(cause, t('audit.checkinDeleteError')) }
-  finally { checkinSaving.value = undefined }
+  try {
+    await deleteMyCheckin(item.id, item.version)
+    if (!active) return
+    await refreshCheckins()
+  }
+  catch (cause) { if (active) checkinError.value = apiErrorMessage(cause, t('audit.checkinDeleteError')) }
+  finally { if (active) checkinSaving.value = undefined }
 }
 
 async function refreshCheckins() {
@@ -169,8 +173,8 @@ async function loadMoreCheckins() {
     checkinPage.value = result.page
     checkinTotal.value = result.total
     checkins.value.push(...result.items.filter((item) => !checkins.value.some((existing) => existing.id === item.id)))
-  } catch (cause) { if (sequence === checkinSequence) checkinError.value = apiErrorMessage(cause, t('audit.checkinLoadError')) }
-  finally { checkinLoadingMore.value = false }
+  } catch (cause) { if (active && sequence === checkinSequence) checkinError.value = apiErrorMessage(cause, t('audit.checkinLoadError')) }
+  finally { if (active) checkinLoadingMore.value = false }
 }
 
 async function createWishlistItem() {
@@ -180,46 +184,47 @@ async function createWishlistItem() {
     return
   }
   wishlistSaving.value = true
-  collectionError.value = ''
+  collectionErrors.wishlist = ''
   try {
     const created = await addWishlistItem({ content })
+    if (!active) return
     wishlist.value.unshift(created)
     wishlistTotal.value += 1
     wishlistDraft.value = ''
   } catch (requestError) {
-    collectionError.value = axios.isAxiosError(requestError)
-      ? requestError.response?.data?.message || t('profile.collectionError')
-      : t('profile.collectionError')
+    if (active) collectionErrors.wishlist = apiErrorMessage(requestError, t('profile.collectionError'))
   } finally {
-    wishlistSaving.value = false
+    if (active) wishlistSaving.value = false
   }
 }
 
 async function removeFavoriteItem(food: Food) {
   if (!window.confirm(t('profile.removeFavoriteConfirm', { name: food.name }))) return
   collectionRemoving.value = `favorite-${food.id}`
-  collectionError.value = ''
+  collectionErrors.favorites = ''
   try {
     await removeFavorite(food.id)
-    await loadCurrentCollection(true)
-  } catch {
-    collectionError.value = t('profile.collectionError')
+    if (!active) return
+    await loadCurrentCollection(true, 'favorites')
+  } catch (cause) {
+    if (active) collectionErrors.favorites = apiErrorMessage(cause, t('profile.collectionError'))
   } finally {
-    collectionRemoving.value = undefined
+    if (active) collectionRemoving.value = undefined
   }
 }
 
 async function removeWishlistItem(item: WishlistItem) {
   if (!window.confirm(t('profile.wishlistDeleteConfirm', { name: item.content }))) return
   collectionRemoving.value = `wishlist-${item.id}`
-  collectionError.value = ''
+  collectionErrors.wishlist = ''
   try {
     await deleteWishlistItem(item.id)
-    await loadCurrentCollection(true)
-  } catch {
-    collectionError.value = t('profile.collectionError')
+    if (!active) return
+    await loadCurrentCollection(true, 'wishlist')
+  } catch (cause) {
+    if (active) collectionErrors.wishlist = apiErrorMessage(cause, t('profile.collectionError'))
   } finally {
-    collectionRemoving.value = undefined
+    if (active) collectionRemoving.value = undefined
   }
 }
 
@@ -251,14 +256,12 @@ async function saveSignature() {
   const userId = user.value?.id
   try {
     const updatedUser = await updateMySignature(draft)
-    if (!auth.setCurrentUser(updatedUser, revision, userId)) return
+    if (!active || !auth.setCurrentUser(updatedUser, revision, userId)) return
     signatureEditing.value = false
   } catch (requestError) {
-    signatureError.value = axios.isAxiosError(requestError)
-      ? requestError.response?.data?.message || t('profile.signatureError')
-      : t('profile.signatureError')
+    if (active) signatureError.value = apiErrorMessage(requestError, t('profile.signatureError'))
   } finally {
-    signatureSaving.value = false
+    if (active) signatureSaving.value = false
   }
 }
 
@@ -281,14 +284,12 @@ async function saveDisplayName() {
   const userId = user.value?.id
   try {
     const updatedUser = await updateMyDisplayName(draft)
-    if (!auth.setCurrentUser(updatedUser, revision, userId)) return
+    if (!active || !auth.setCurrentUser(updatedUser, revision, userId)) return
     displayNameEditing.value = false
   } catch (requestError) {
-    displayNameError.value = axios.isAxiosError(requestError)
-      ? requestError.response?.data?.message || t('profile.displayNameError')
-      : t('profile.displayNameError')
+    if (active) displayNameError.value = apiErrorMessage(requestError, t('profile.displayNameError'))
   } finally {
-    displayNameSaving.value = false
+    if (active) displayNameSaving.value = false
   }
 }
 
@@ -299,15 +300,16 @@ async function chooseAchievement(achievementId: number) {
   achievementError.value = ''
   try {
     const selected = await selectAchievement(achievementId)
+    if (!active) return
     achievements.value = achievements.value.map((achievement) => ({
       ...achievement,
       selected: achievement.id === selected.id,
     }))
     etchings.value = etchings.value.map((etching) => ({ ...etching, selected: false }))
-  } catch {
-    achievementError.value = t('profile.sealSelectionError')
+  } catch (cause) {
+    if (active) achievementError.value = apiErrorMessage(cause, t('profile.sealSelectionError'))
   } finally {
-    achievementSaving.value = undefined
+    if (active) achievementSaving.value = undefined
   }
 }
 
@@ -316,10 +318,11 @@ async function chooseEtching(etchingId: number) {
   achievementError.value = ''
   try {
     const selected = await selectEtching(etchingId)
+    if (!active) return
     etchings.value = etchings.value.map((etching) => ({ ...etching, selected: etching.id === selected.id }))
     achievements.value = achievements.value.map((achievement) => ({ ...achievement, selected: false }))
-  } catch { achievementError.value = t('profile.sealSelectionError') }
-  finally { achievementSaving.value = undefined }
+  } catch (cause) { if (active) achievementError.value = apiErrorMessage(cause, t('profile.sealSelectionError')) }
+  finally { if (active) achievementSaving.value = undefined }
 }
 
 function openStudio(design?: EtchingDesign) { editingEtching.value = design; studioOpen.value = true }
@@ -336,10 +339,11 @@ async function removeEtching(design: EtchingDesign) {
   achievementError.value = ''
   try {
     await deleteEtching(design.id)
+    if (!active) return
     etchings.value = etchings.value.filter((etching) => etching.id !== design.id)
   } catch (cause) {
-    achievementError.value = apiErrorMessage(cause, t('etching.deleteError'))
-  } finally { achievementSaving.value = undefined }
+    if (active) achievementError.value = apiErrorMessage(cause, t('etching.deleteError'))
+  } finally { if (active) achievementSaving.value = undefined }
 }
 
 async function changeAvatar(event: Event) {
@@ -352,13 +356,13 @@ async function changeAvatar(event: Event) {
   const userId = user.value?.id
   try {
     const avatarUrl = await uploadImage(file)
-    if (revision !== auth.getSessionRevision() || userId !== user.value?.id) return
+    if (!active || revision !== auth.getSessionRevision() || userId !== user.value?.id) return
     const updatedUser = await updateAvatar(avatarUrl)
-    auth.setCurrentUser(updatedUser, revision, userId)
-  } catch {
-    avatarError.value = t('profile.avatarError')
+    if (active) auth.setCurrentUser(updatedUser, revision, userId)
+  } catch (cause) {
+    if (active) avatarError.value = apiErrorMessage(cause, t('profile.avatarError'))
   } finally {
-    avatarSaving.value = false
+    if (active) avatarSaving.value = false
     ;(event.target as HTMLInputElement).value = ''
   }
 }
@@ -374,14 +378,20 @@ async function loadMoreFoods() {
   if (sectionLoading.records) return
   sectionLoading.records = true
   try { await loadFoods(true) }
-  catch { error.value = t('profile.loadError') }
-  finally { sectionLoading.records = false }
+  catch (cause) { if (active) error.value = apiErrorMessage(cause, t('profile.loadError')) }
+  finally { if (active) sectionLoading.records = false }
 }
 async function openFoodEditor(food: Food) {
   editSubmitted.value = false
   if (!regions.value.length) {
-    try { regions.value = await getRegions() }
-    catch { error.value = t('profile.loadError'); return }
+    try {
+      const nextRegions = await getRegions()
+      if (!active) return
+      regions.value = nextRegions
+    } catch (cause) {
+      if (active) error.value = apiErrorMessage(cause, t('profile.loadError'))
+      return
+    }
   }
   if (active) selectedFood.value = food
 }
@@ -393,7 +403,11 @@ async function loadProfile(force = true) {
   error.value = ''
   try {
     if (tab === 'records') await loadFoods()
-    else if (tab === 'footprints') footprints.value = await getMyFootprints()
+    else if (tab === 'footprints') {
+      const result = await getMyFootprints()
+      if (!active) return
+      footprints.value = result
+    }
     else if (tab === 'diary') await refreshCheckins()
     else if (tab === 'seals') {
       const [earned, designs] = await Promise.all([getAchievements(), getMyEtchings()])
@@ -402,21 +416,20 @@ async function loadProfile(force = true) {
       etchings.value = designs
     } else {
       collectionTab.value = tab
-      const loaded = await loadCurrentCollection(true)
+      const loaded = await loadCurrentCollection(true, tab)
       if (!loaded) return
-      if (collectionError.value) throw new Error('Collection failed')
+      if (collectionErrors[tab]) throw new Error('Collection failed')
     }
     if (active) sectionsLoaded[tab] = true
-  } catch {
+  } catch (cause) {
     if (!active) return
     loadFailures.value.push(tab)
-    error.value = t('profile.loadError')
-  } finally { sectionLoading[tab] = false }
+    error.value = apiErrorMessage(cause, t('profile.loadError'))
+  } finally { if (active) sectionLoading[tab] = false }
 }
 
 const collectionSequences = { favorites: 0, wishlist: 0 }
-async function loadCurrentCollection(reset = true): Promise<boolean> {
-  const requestedTab = collectionTab.value
+async function loadCurrentCollection(reset = true, requestedTab: 'favorites' | 'wishlist' = collectionTab.value): Promise<boolean> {
   if (!reset && collectionBusy[requestedTab]) return false
   const sequence = ++collectionSequences[requestedTab]
   collectionBusy[requestedTab] = true

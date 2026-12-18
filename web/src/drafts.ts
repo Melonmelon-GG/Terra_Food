@@ -29,7 +29,12 @@ export function readDraft<T>(key: string): T | undefined {
     return serialized == null ? undefined : (JSON.parse(serialized) as T)
   } catch {
     const serialized = sessionDrafts.get(key)
-    return serialized ? JSON.parse(serialized) as T : undefined
+    if (!serialized) return undefined
+    try {
+      return JSON.parse(serialized) as T
+    } catch {
+      return undefined
+    }
   }
 }
 

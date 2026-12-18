@@ -5,7 +5,10 @@ COPY dayanfood-backend/src ./src
 RUN --mount=type=cache,target=/root/.m2 mvn -q -DskipTests package
 
 FROM eclipse-temurin:21-jre
+RUN groupadd --gid 10001 terra && useradd --uid 10001 --gid terra --create-home terra \
+    && mkdir -p /data/uploads && chown terra:terra /data/uploads && chmod 755 /data/uploads
 WORKDIR /app
 COPY --from=build /source/target/dayanfood-backend-*.jar app.jar
+USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

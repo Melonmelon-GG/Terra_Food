@@ -16,8 +16,15 @@ public class RequestTimingInterceptor implements HandlerInterceptor {
 
     @Override public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         request.setAttribute(START, System.nanoTime());
-        String incoming = request.getHeader("X-Request-ID");
-        String id = incoming != null && incoming.matches("[A-Za-z0-9._-]{1,64}") ? incoming : UUID.randomUUID().toString();
+        Object existing = request.getAttribute(RequestIdFilter.ATTRIBUTE);
+        String id;
+        if (existing != null) {
+            id = existing.toString();
+        } else {
+            String incoming = request.getHeader("X-Request-ID");
+            id = incoming != null && incoming.matches("[A-Za-z0-9._-]{8,64}") ? incoming : UUID.randomUUID().toString();
+            request.setAttribute(RequestIdFilter.ATTRIBUTE, id);
+        }
         response.setHeader("X-Request-ID", id);
         return true;
     }

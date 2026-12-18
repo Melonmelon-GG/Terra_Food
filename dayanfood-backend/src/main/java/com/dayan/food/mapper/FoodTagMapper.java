@@ -11,6 +11,8 @@ public interface FoodTagMapper {
   int recordMergeRelations(@Param("sourceId") Long sourceId,@Param("targetId") Long targetId,@Param("actorId") Long actorId);
   FoodTagVO findById(@Param("id") Long id);
   FoodTagVO findByIdForUpdate(@Param("id") Long id);
+  List<FoodTagVO> findByIds(@Param("ids") List<Long> ids);
+  List<FoodTagVO> findByIdsForUpdate(@Param("ids") List<Long> ids);
   FoodTagVO findByName(@Param("type") String type, @Param("normalized") String normalized);
   int countCreatedToday(@Param("userId") Long userId);
   int countUsable(@Param("tagIds") List<Long> tagIds, @Param("userId") Long userId);

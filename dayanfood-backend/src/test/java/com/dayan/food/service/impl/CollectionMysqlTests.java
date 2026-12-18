@@ -48,13 +48,16 @@ class CollectionMysqlTests {
             try (var statement = connection.createStatement()) {
                 // Temporary tables shadow the originals only within this connection.
                 // No production rows are read, updated, deleted, or committed.
-                for (String table : new String[]{"app_user", "food", "region", "food_favorite",
+                for (String table : new String[]{"app_user", "food", "region", "image_asset", "food_favorite",
                         "user_etching_design", "user_achievement"}) {
-                    statement.execute("CREATE TEMPORARY TABLE " + table + " LIKE " + table);
+                    String staged = "__tmp_" + table;
+                    statement.execute("CREATE TEMPORARY TABLE " + staged + " LIKE " + table);
+                    statement.execute("ALTER TABLE " + staged + " RENAME TO " + table);
                 }
                 statement.executeUpdate("INSERT INTO app_user (id,username,password,display_name,role,active,subject_id) VALUES (1,'flow-test','unused','Test','USER',TRUE,'temporary-flow-subject'),(2,'other-test','unused','Other','USER',TRUE,'temporary-other-subject')");
                 statement.executeUpdate("INSERT INTO region (id,name,province) VALUES (1,'Test','Test')");
-                statement.executeUpdate("INSERT INTO food (id,name,region_id,summary,story,ingredients,created_by,review_status) VALUES (1,'Test dish',1,'Test','Test','Test','flow-test','APPROVED')");
+                statement.executeUpdate("INSERT INTO image_asset (original_url,original_width,original_height,status,variant_320_url,variant_640_url,variant_1280_url,processor_version) VALUES ('/uploads/flow-test.jpg',800,600,'READY','/uploads/variants/flow-test-320.webp','/uploads/variants/flow-test-640.webp','/uploads/variants/flow-test-1280.webp',1)");
+                statement.executeUpdate("INSERT INTO food (id,name,region_id,image_url,summary,story,ingredients,created_by,review_status) VALUES (1,'Test dish',1,'/uploads/flow-test.jpg','Test','Test','Test','flow-test','APPROVED')");
             }
             var factory = new SqlSessionFactoryBean();
             factory.setDataSource(new SingleConnectionDataSource(connection, true));
@@ -70,7 +73,14 @@ class CollectionMysqlTests {
                 assertFalse(favorites.status(1L, "flow-test").favorited());
                 assertTrue(favorites.add(1L, "flow-test").favorited());
                 assertTrue(favorites.add(1L, "flow-test").favorited());
-                assertEquals(1, favorites.list("flow-test").size());
+                var listed = favorites.list("flow-test");
+                assertEquals(1, listed.size());
+                assertNotNull(listed.getFirst().imageVariants());
+                assertEquals("/uploads/variants/flow-test-320.webp", listed.getFirst().imageVariants().small());
+                var paged = favorites.page("flow-test", 1, 20);
+                assertEquals(1, paged.total());
+                assertNotNull(paged.items().getFirst().imageVariants());
+                assertEquals("/uploads/variants/flow-test-640.webp", paged.items().getFirst().imageVariants().medium());
                 com.dayan.food.support.TestActors.use(users.findById(2L));
                 assertTrue(favorites.list("other-test").isEmpty());
                 com.dayan.food.support.TestActors.use(users.findById(1L));

@@ -13,9 +13,12 @@ import com.dayan.food.mapper.UserReviewItemMapper;
 import com.dayan.food.service.AppUserService;
 import com.dayan.food.service.UserReviewPresenter;
 import com.dayan.food.entity.vo.AuthUserVO;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -50,7 +53,13 @@ public class AppUserServiceImpl implements AppUserService {
 
         // 默认密码只在首次创建时编码入库，数据库中不会保存明文。
         var user = new AppUser(username, passwordEncoder.encode(rawPassword), displayName, role);
-        appUserMapper.insert(user);
+        try {
+            appUserMapper.insert(user);
+        } catch (DuplicateKeyException ignored) {
+            if (appUserMapper.countByUsername(username) == 0) {
+                throw ignored;
+            }
+        }
     }
 
     @Override
@@ -125,10 +134,10 @@ public class AppUserServiceImpl implements AppUserService {
 
         UserReviewItem item = userReviewItemMapper.findPendingByUserAndField(userId, field);
         if (item == null) {
-            throw new IllegalArgumentException("该待审内容不存在或已经处理");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "该待审内容不存在或已经处理");
         }
         if (item.getVersion() != expectedVersion) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "待审内容已变化，请刷新后重新审核");
         }
 
@@ -141,7 +150,7 @@ public class AppUserServiceImpl implements AppUserService {
                 : userReviewItemMapper.rejectItem(item.getId(), expectedVersion, operatorUsername);
         // WHERE status='PENDING' 保障并发下只生效一次。
         if (updated != 1) {
-            throw new IllegalArgumentException("该待审内容不存在或已经处理");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该待审内容已被其他管理员处理");
         }
     }
 
@@ -193,12 +202,12 @@ public class AppUserServiceImpl implements AppUserService {
 
         var operator = findRequiredOperator(operatorUsername);
         if (operator.getRole() != UserRole.ADMIN) {
-            throw new IllegalArgumentException("只有主管理员可以调整用户角色");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只有主管理员可以调整用户角色");
         }
 
         var user = findExistingUser(id);
         if (user.getRole() == UserRole.ADMIN) {
-            throw new IllegalArgumentException("不能修改主管理员角色");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "不能修改主管理员角色");
         }
 
         int updated = appUserMapper.updateRole(id, role);
@@ -244,21 +253,23 @@ public class AppUserServiceImpl implements AppUserService {
     private AppUser findRequiredUser(Long id) {
         var user = appUserMapper.findById(id);
         if (user == null || !user.isActive()) {
-            throw new IllegalArgumentException("用户不存在");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在");
         }
         return user;
     }
 
     private AppUser findExistingUser(Long id) {
         var user = appUserMapper.findById(id);
-        if (user == null) throw new IllegalArgumentException("用户不存在");
+        if (user == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在");
+        }
         return user;
     }
 
     private AppUser findRequiredOperator(String username) {
         var operator = AuthenticatedActor.resolve(appUserMapper, username);
         if (operator.getRole() != UserRole.ADMIN && operator.getRole() != UserRole.SUB_ADMIN) {
-            throw new IllegalArgumentException("当前管理员不存在");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要管理员权限");
         }
         return operator;
     }
@@ -269,7 +280,7 @@ public class AppUserServiceImpl implements AppUserService {
 
     private void ensureCanManageTarget(AppUser operator, AppUser target) {
         if (operator.getRole() == UserRole.SUB_ADMIN && target.getRole() != UserRole.USER) {
-            throw new IllegalArgumentException("子管理员不能管理其他管理员");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "子管理员不能管理其他管理员");
         }
     }
 

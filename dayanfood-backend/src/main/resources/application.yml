@@ -15,13 +15,6 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD}
       timeout: 2s
-  cache:
-    # Public discovery caching remains off until cache keys use a durable data version.
-    type: ${CACHE_TYPE:none}
-    redis:
-      time-to-live: 10m
-      cache-null-values: false
-      use-key-prefix: true
   session:
     store-type: redis
     timeout: ${SESSION_TIMEOUT:7d}

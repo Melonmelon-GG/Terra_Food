@@ -68,7 +68,7 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuth()
-  if (to.meta.requiresAuth) {
+  if (to.meta.requiresAuth || to.path === '/register') {
     await auth.restoreSession()
   } else {
     void auth.restoreSession()
