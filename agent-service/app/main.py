@@ -218,7 +218,9 @@ async def _invalidate_mcp_tools_cache_locked(expected_key: tuple[str, str] | Non
         _invalidate_mcp_tools_cache(expected_key)
 
 
-def _should_invalidate_mcp_cache(error: Exception) -> bool:
+def _should_invalidate_mcp_cache(error: BaseException) -> bool:
+    if isinstance(error, BaseExceptionGroup):
+        return any(_should_invalidate_mcp_cache(child) for child in error.exceptions)
     return isinstance(error, (TimeoutError, asyncio.TimeoutError, OSError, ConnectionError, httpx.HTTPError, RuntimeError))
 
 
@@ -238,7 +240,7 @@ async def build_tools(request: ChatRequest):
         try:
             # 14s FastAPI tool budget sits strictly above MCP httpx 11s timeout.
             return await asyncio.wait_for(raw_tools[name].ainvoke(arguments), timeout=14.0)
-        except Exception as exc:
+        except (Exception, BaseExceptionGroup) as exc:
             if _should_invalidate_mcp_cache(exc):
                 await _invalidate_mcp_tools_cache_locked(expected_key)
             raise

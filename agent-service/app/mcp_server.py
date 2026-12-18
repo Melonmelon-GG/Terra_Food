@@ -29,17 +29,13 @@ _http_client: httpx.AsyncClient | None = None
 _http_client_base_url: str | None = None
 
 
-@asynccontextmanager
-async def _lifespan(_server: FastMCP) -> AsyncIterator[None]:
+async def close_http_client() -> None:
     global _http_client, _http_client_base_url
-    try:
-        yield
-    finally:
-        client = _http_client
-        _http_client = None
-        _http_client_base_url = None
-        if client is not None and not client.is_closed:
-            await client.aclose()
+    client = _http_client
+    _http_client = None
+    _http_client_base_url = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 mcp = FastMCP(
@@ -48,7 +44,6 @@ mcp = FastMCP(
     host="0.0.0.0",
     port=8091,
     json_response=True,
-    lifespan=_lifespan,
     token_verifier=StaticServiceTokenVerifier(),
     auth=AuthSettings(
         issuer_url=AnyHttpUrl("http://agent-api:8090"),
@@ -145,5 +140,34 @@ async def switch_background_music(track_query: str, available_tracks: list[str])
     }
 
 
+def create_asgi_app():
+    app = mcp.streamable_http_app()
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def process_lifespan(starlette_app: Any) -> AsyncIterator[None]:
+        try:
+            async with original_lifespan(starlette_app):
+                yield
+        finally:
+            await close_http_client()
+
+    app.router.lifespan_context = process_lifespan
+    return app
+
+
+async def serve() -> None:
+    import uvicorn
+
+    config = uvicorn.Config(
+        create_asgi_app(),
+        host=mcp.settings.host,
+        port=mcp.settings.port,
+        log_level=mcp.settings.log_level.lower(),
+    )
+    server = uvicorn.Server(config)
+    await server.serve()
+
+
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    asyncio.run(serve())

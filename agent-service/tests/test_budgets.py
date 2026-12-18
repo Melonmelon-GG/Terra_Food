@@ -136,6 +136,38 @@ class AgentBudgets(unittest.IsolatedAsyncioTestCase):
                 await by_name["recommend_from_recent_history"].ainvoke({"province": "", "city": "", "limit": 5})
             self.assertIsNone(main._cached_mcp_tools)
 
+    async def test_exception_group_invalidation_checks_nested_exceptions(self):
+        main._invalidate_mcp_tools_cache()
+        self.addCleanup(main._invalidate_mcp_tools_cache)
+
+        class FakeTool:
+            def __init__(self, name, side_effect):
+                self.name = name
+                self.ainvoke = AsyncMock(side_effect=side_effect)
+
+        val_group_tool = FakeTool(
+            "recommend_local_foods",
+            ExceptionGroup("validation", [ValueError("bad param")]),
+        )
+        net_group_tool = FakeTool(
+            "recommend_from_recent_history",
+            ExceptionGroup("mcp", [ExceptionGroup("nested", [httpx.ConnectError("reset")])]),
+        )
+        switch_tool = FakeTool("switch_background_music", None)
+        client_instance = AsyncMock()
+        client_instance.get_tools = AsyncMock(return_value=[val_group_tool, net_group_tool, switch_tool])
+
+        with patch.object(main, "MultiServerMCPClient", return_value=client_instance):
+            tools = await main.build_tools(request())
+            by_name = {t.name: t for t in tools}
+            with self.assertRaises(ExceptionGroup):
+                await by_name["recommend_local_foods"].ainvoke({"province": "湖北", "city": "", "limit": 5})
+            self.assertIsNotNone(main._cached_mcp_tools)
+
+            with self.assertRaises(ExceptionGroup):
+                await by_name["recommend_from_recent_history"].ainvoke({"province": "", "city": "", "limit": 5})
+            self.assertIsNone(main._cached_mcp_tools)
+
     async def test_openai_timeout_maps_to_503_and_client_is_reused(self):
         main._chat_models.clear()
         self.addCleanup(main._chat_models.clear)
