@@ -16,6 +16,7 @@
         FROM food_favorite favorite
         INNER JOIN food f ON f.id = favorite.food_id AND f.review_status = 'APPROVED'
         LEFT JOIN region r ON r.id = f.region_id
+        <include refid="com.dayan.food.mapper.FoodMapper.foodImageJoin"/>
         WHERE favorite.user_id = #{userId}
         ORDER BY favorite.created_at DESC
     </select>
@@ -24,6 +25,7 @@
         FROM food_favorite favorite
         INNER JOIN food f ON f.id = favorite.food_id AND f.review_status = 'APPROVED'
         LEFT JOIN region r ON r.id = f.region_id
+        <include refid="com.dayan.food.mapper.FoodMapper.foodImageJoin"/>
         WHERE favorite.user_id = #{userId}
         ORDER BY favorite.created_at DESC, f.id DESC
         LIMIT #{pageSize} OFFSET #{offset}
