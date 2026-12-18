@@ -18,10 +18,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
 class AppUserServiceImplTests extends com.dayan.food.security.ActorTestSupport {
@@ -139,7 +143,7 @@ class AppUserServiceImplTests extends com.dayan.food.security.ActorTestSupport {
     }
 
     @Test
-    void reviewItemAlreadyHandledThrows() {
+    void reviewItemAlreadyHandledThrowsConflict() {
         actor(appUserMapper, "admin", user(9L, "admin", UserRole.ADMIN));
         when(appUserMapper.findById(2L)).thenReturn(user(2L, "user", UserRole.USER));
         when(userReviewItemMapper.findPendingByUserAndField(2L, ReviewField.SIGNATURE))
@@ -147,10 +151,11 @@ class AppUserServiceImplTests extends com.dayan.food.security.ActorTestSupport {
         when(appUserMapper.updateSignature(2L, "新签名")).thenReturn(1);
         when(userReviewItemMapper.approveItem(5L, 0L, "admin")).thenReturn(0);
 
-        assertThrows(
-                IllegalArgumentException.class,
+        var ex = assertThrows(
+                ResponseStatusException.class,
                 () -> service.reviewItem(2L, ReviewField.SIGNATURE, ReviewStatus.APPROVED, 0L, "admin")
         );
+        assertEquals(409, ex.getStatusCode().value());
     }
 
     @Test
@@ -183,10 +188,11 @@ class AppUserServiceImplTests extends com.dayan.food.security.ActorTestSupport {
     void subAdminCannotGrantRoles() {
         actor(appUserMapper, "helper", user(4L, "helper", UserRole.SUB_ADMIN));
 
-        assertThrows(
-                IllegalArgumentException.class,
+        var ex = assertThrows(
+                ResponseStatusException.class,
                 () -> service.setRole(2L, UserRole.SUB_ADMIN, "helper")
         );
+        assertEquals(403, ex.getStatusCode().value());
 
         verify(appUserMapper, never()).updateRole(2L, UserRole.SUB_ADMIN);
     }
@@ -196,9 +202,21 @@ class AppUserServiceImplTests extends com.dayan.food.security.ActorTestSupport {
         actor(appUserMapper, "helper", user(4L, "helper", UserRole.SUB_ADMIN));
         when(appUserMapper.findById(1L)).thenReturn(user(1L, "admin", UserRole.ADMIN));
 
-        assertThrows(IllegalArgumentException.class, () -> service.deleteById(1L, "helper"));
+        var ex = assertThrows(ResponseStatusException.class, () -> service.deleteById(1L, "helper"));
+        assertEquals(403, ex.getStatusCode().value());
 
         verify(appUserMapper, never()).deleteById(1L);
+    }
+
+    @Test
+    void createIfMissingHandlesConcurrentDuplicateKeyIdempotently() {
+        when(appUserMapper.countByUsername("admin")).thenReturn(0, 1);
+        when(passwordEncoder.encode("secret")).thenReturn("encoded");
+        doThrow(new DuplicateKeyException("dup")).when(appUserMapper).insert(org.mockito.ArgumentMatchers.any());
+
+        service.createIfMissing("admin", "secret", "Admin", UserRole.ADMIN);
+
+        verify(appUserMapper).insert(org.mockito.ArgumentMatchers.any());
     }
 
     @Test

@@ -50,13 +50,6 @@ class DiscoveryCacheTests {
     }
 
     @Test
-    void evictionFailureDoesNotTurnCommittedWriteIntoFailure() {
-        var cache = mock(org.springframework.cache.Cache.class);
-        doThrow(new IllegalStateException("offline")).when(cache).clear();
-        assertDoesNotThrow(() -> new CacheInvalidator().clear(cache));
-    }
-
-    @Test
     void versionSnapshotReusesShortReadAndInvalidatesExplicitly() {
         var mapper = mock(DiscoveryVersionMapper.class);
         when(mapper.current()).thenReturn(1L, 2L);

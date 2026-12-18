@@ -2,6 +2,7 @@ package com.dayan.food.service;
 
 import com.dayan.food.mapper.AppUserMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
@@ -37,16 +38,26 @@ public class AbuseBudgetService {
         var user = users.findByUsernameOrEmail(normalize(identity));
         String account = user == null ? "unknown:" + normalize(identity) : "subject:" + user.getSubjectId();
         String key = key("login:failure:" + digest(account));
-        String failures = redis.opsForValue().get(key);
-        if (failures != null && Long.parseLong(failures) >= 10) {
-            Long ttl = redis.getExpire(key);
-            reject(ttl == null || ttl < 1 ? 1 : ttl);
+        String failures;
+        try {
+            failures = redis.opsForValue().get(key);
+            if (failures != null && Long.parseLong(failures) >= 10) {
+                Long ttl = redis.getExpire(key);
+                reject(ttl == null || ttl < 1 ? 1 : ttl);
+            }
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
         }
         return key;
     }
     public void loginFailed(String key) {
-        Long result = redis.execute(TAKE, List.of(key), Long.toString(Duration.ofMinutes(5).toMillis()), "10");
-        if (result == null) unavailable();
+        Long result;
+        try {
+            result = redis.execute(TAKE, List.of(key), Long.toString(Duration.ofMinutes(5).toMillis()), "10");
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+        if (result == null) throw unavailable(null);
     }
     public void loginSucceeded(String key) { redis.delete(key); }
     public void mail(String address, String target) {
@@ -60,15 +71,20 @@ public class AbuseBudgetService {
         require("captcha:global", captchaGlobalLimit, Duration.ofMinutes(5));
     }
     private void require(String suffix, long limit, Duration window) {
-        Long wait = redis.execute(TAKE, List.of(key(suffix)), Long.toString(window.toMillis()), Long.toString(limit));
-        if (wait == null) unavailable();
+        Long wait;
+        try {
+            wait = redis.execute(TAKE, List.of(key(suffix)), Long.toString(window.toMillis()), Long.toString(limit));
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+        if (wait == null) throw unavailable(null);
         if (wait > 0) reject(Math.max(1, (wait + 999) / 1000));
     }
     private static void reject(long seconds) {
         throw new RateLimitException(seconds);
     }
-    private static void unavailable() {
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "请求预算服务暂不可用，请稍后重试");
+    private static ResponseStatusException unavailable(Throwable cause) {
+        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "请求预算服务暂不可用，请稍后重试", cause);
     }
     public static String normalize(String value) { return value == null ? "" : value.trim().toLowerCase(Locale.ROOT); }
     private static String key(String suffix) { return "dayan-food:budget:" + suffix; }

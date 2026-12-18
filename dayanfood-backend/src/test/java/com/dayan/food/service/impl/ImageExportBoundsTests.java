@@ -5,14 +5,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ImageExportBoundsTests {
     @TempDir Path root;
     private ImageStorageServiceImpl service(Path uploads) {
-        return new ImageStorageServiceImpl(uploads.toString(),5_242_880,Duration.ofHours(24),
-                null,null,null,null,524_288_000,50,0);
+        return new ImageStorageServiceImpl(uploads.toString(), 5_242_880,
+                null, null, null, 524_288_000, 50, 0);
     }
     @Test void oversizedHistoricalFileRejectedBeforeDecode() throws Exception {
         Path uploads=Files.createDirectory(root.resolve("uploads"));

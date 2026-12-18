@@ -19,6 +19,7 @@
         <include refid="com.dayan.food.mapper.FoodMapper.foodImageJoin"/>
         WHERE favorite.user_id = #{userId}
         ORDER BY favorite.created_at DESC
+        LIMIT 200
     </select>
     <select id="findPageByUserId" resultMap="com.dayan.food.mapper.FoodMapper.foodResultMap">
         SELECT <include refid="com.dayan.food.mapper.FoodMapper.foodColumns"/>

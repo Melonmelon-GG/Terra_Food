@@ -23,6 +23,8 @@
  <insert id="insert">INSERT INTO food_tag(type,name,normalized_name,created_by) VALUES(#{type},#{name},#{normalized},#{userId})</insert>
  <select id="findById" resultMap="tag">SELECT <include refid="tagColumns"/> FROM food_tag t WHERE t.id=#{id}</select>
  <select id="findByIdForUpdate" resultMap="tag">SELECT <include refid="tagColumns"/> FROM food_tag t WHERE t.id=#{id} FOR UPDATE</select>
+ <select id="findByIds" resultMap="tag">SELECT <include refid="tagColumns"/> FROM food_tag t WHERE t.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></select>
+ <select id="findByIdsForUpdate" resultMap="tag">SELECT <include refid="tagColumns"/> FROM food_tag t WHERE t.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach> FOR UPDATE</select>
  <select id="findByName" resultMap="tag">SELECT <include refid="tagColumns"/> FROM food_tag t WHERE t.type=#{type} AND t.normalized_name=#{normalized}</select>
  <select id="countCreatedToday" resultType="int">SELECT COUNT(*) FROM food_tag WHERE created_by=#{userId} AND created_at&gt;=CURRENT_DATE</select>
  <select id="countUsable" resultType="int">SELECT COUNT(*) FROM food_tag WHERE id IN <foreach collection="tagIds" item="id" open="(" separator="," close=")">#{id}</foreach> AND (status='APPROVED' OR (status='PENDING' AND created_by=#{userId}))</select>
