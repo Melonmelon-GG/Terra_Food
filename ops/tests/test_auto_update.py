@@ -147,6 +147,18 @@ class UpdateTests(unittest.TestCase):
         self.apply.side_effect=None
         with self.assertRaisesRegex(updater.UpdateError,'DeployedManifestMissing'): updater.update(self.config)
 
+    def test_proxy_config_is_restored_when_apply_fails(self):
+        proxy = Path(self.temp.name) / 'nginx.conf'
+        proxy.write_text('original-nginx-config\n')
+        self.config['proxy_gateway'] = '172.18.0.1'
+        self.config['proxy_config'] = str(proxy)
+        release.save(self.config['state']/'prepared.json', self.prepared)
+        self.apply.side_effect = RuntimeError('health failed')
+        with patch.object(updater, 'git', return_value='server {\n    listen 80;\n}'), \
+             self.assertRaises(RuntimeError):
+            updater.update(self.config)
+        self.assertEqual(proxy.read_text(), 'original-nginx-config\n')
+
     def test_check_does_not_fetch_or_write(self):
         self.stack.enter_context(patch.object(updater,'git',return_value=SHA))
         (self.config['state']/'deployed.json').unlink()

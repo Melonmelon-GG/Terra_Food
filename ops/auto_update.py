@@ -85,15 +85,31 @@ def migration_changes(config, deployed, target):
 
 
 def refresh_proxy(config, target):
-    if not config.get('proxy_gateway'): return
+    if not config.get('proxy_gateway'):
+        return None
     gateway=str(ipaddress.ip_address(config['proxy_gateway']))
     text=git(config,'show',target+':performance/nginx.conf')
     if text.count('    listen 80;') != 1 or 'real_ip_header' in text:
         raise UpdateError('ProxyTemplateReviewRequired')
     text=text.replace('    listen 80;','    set_real_ip_from '+gateway+';\n    real_ip_header CF-Connecting-IP;\n    real_ip_recursive on;\n    listen 80;')
     path=Path(config['proxy_config'])
+    previous = path.read_bytes() if path.exists() else None
     temporary=path.with_suffix('.update.tmp')
     temporary.write_text(text+'\n');temporary.chmod(0o644);temporary.replace(path)
+    return (path, previous)
+
+
+def restore_proxy(backup):
+    if not backup:
+        return
+    path, previous = backup
+    if previous is None:
+        path.unlink(missing_ok=True)
+        return
+    temporary = path.with_suffix('.restore.tmp')
+    temporary.write_bytes(previous)
+    temporary.chmod(0o644)
+    temporary.replace(path)
 
 
 def inspect(config):
@@ -175,8 +191,12 @@ def update(config):
                         or not configuration.frontend_matches(prepared,public)):
                     raise UpdateError('PreparedManifestMissingOrWrong')
             transition(config,'applying',target)
-            refresh_proxy(config,target)
-            release.apply(settings(config,prepared_path))
+            proxy_backup = refresh_proxy(config,target)
+            try:
+                release.apply(settings(config,prepared_path))
+            except BaseException:
+                restore_proxy(proxy_backup)
+                raise
             recorded = read(root/'deployed.json')
             if not recorded or recorded.get('revision') != target: raise UpdateError('DeployedManifestMissing')
             transition(config,'deployed',target)

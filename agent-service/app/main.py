@@ -7,12 +7,20 @@ import secrets
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+import httpx
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
+import openai
 from pydantic import BaseModel, Field
+
+try:
+    from langgraph.errors import GraphRecursionError
+except ImportError:  # pragma: no cover - fallback when running with older stubs
+    class GraphRecursionError(Exception):
+        pass
 
 from .config import settings, model_configuration_ready, model_configuration_identity
 
@@ -25,6 +33,7 @@ _waiting_count = 0
 _mcp_tools_lock = asyncio.Lock()
 _cached_mcp_tools: dict[str, Any] | None = None
 _cached_mcp_key: tuple[str, str] | None = None
+_chat_models: dict[tuple[str, str, str | None], ChatOpenAI] = {}
 
 
 class ChatRequest(BaseModel):
@@ -190,19 +199,31 @@ async def _get_raw_mcp_tools() -> dict[str, Any]:
                 "headers": {"Authorization": f"Bearer {settings.mcp_internal_token}"},
             }}
         )
-        tools = {item.name: item for item in await client.get_tools()}
+        discovered = await asyncio.wait_for(client.get_tools(), timeout=8.0)
+        tools = {item.name: item for item in discovered}
         _cached_mcp_tools = tools
         _cached_mcp_key = key
         return tools
 
 
-def _invalidate_mcp_tools_cache() -> None:
+def _invalidate_mcp_tools_cache(expected_key: tuple[str, str] | None = None) -> None:
     global _cached_mcp_tools, _cached_mcp_key
-    _cached_mcp_tools = None
-    _cached_mcp_key = None
+    if expected_key is None or _cached_mcp_key == expected_key:
+        _cached_mcp_tools = None
+        _cached_mcp_key = None
+
+
+async def _invalidate_mcp_tools_cache_locked(expected_key: tuple[str, str] | None = None) -> None:
+    async with _mcp_tools_lock:
+        _invalidate_mcp_tools_cache(expected_key)
+
+
+def _should_invalidate_mcp_cache(error: Exception) -> bool:
+    return isinstance(error, (TimeoutError, asyncio.TimeoutError, OSError, ConnectionError, httpx.HTTPError, RuntimeError))
 
 
 async def build_tools(request: ChatRequest):
+    expected_key = (settings.mcp_url, settings.mcp_internal_token)
     raw_tools = await _get_raw_mcp_tools()
     tool_count = 0
 
@@ -215,9 +236,11 @@ async def build_tools(request: ChatRequest):
     async def invoke(name: str, arguments: dict[str, Any]):
         count_tool()
         try:
-            return await asyncio.wait_for(raw_tools[name].ainvoke(arguments), timeout=10.0)
-        except Exception:
-            _invalidate_mcp_tools_cache()
+            # 14s FastAPI tool budget sits strictly above MCP httpx 11s timeout.
+            return await asyncio.wait_for(raw_tools[name].ainvoke(arguments), timeout=14.0)
+        except Exception as exc:
+            if _should_invalidate_mcp_cache(exc):
+                await _invalidate_mcp_tools_cache_locked(expected_key)
             raise
 
     @tool
@@ -323,21 +346,30 @@ async def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
             _active_subjects.discard(request.subjectId)
 
 
+def _get_chat_model() -> ChatOpenAI:
+    key = (settings.model, settings.openai_api_key, settings.openai_base_url)
+    model = _chat_models.get(key)
+    if model is None:
+        model = ChatOpenAI(
+            model=settings.model,
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url,
+            temperature=0.7,
+            max_tokens=1500,
+            timeout=35.0,
+            max_retries=0,
+        )
+        _chat_models[key] = model
+    return model
+
+
 async def _run_chat(request: ChatRequest) -> ChatResponse:
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="OPENAI_API_KEY is not configured")
 
     memories = await recall_memories(request.subjectId, request.message)
     tools = await build_tools(request)
-    model = ChatOpenAI(
-        model=settings.model,
-        api_key=settings.openai_api_key,
-        base_url=settings.openai_base_url,
-        temperature=0.7,
-        max_tokens=1500,
-        timeout=35.0,
-        max_retries=0,
-    )
+    model = _get_chat_model()
     current_food_context = (
         f"当前页面菜品：{request.currentFoodName}（ID {request.currentFoodId}）。"
         if request.currentFoodId and request.currentFoodName
@@ -363,10 +395,23 @@ async def _run_chat(request: ChatRequest) -> ChatResponse:
 {memories}
 """.strip()
     agent = create_agent(model=model, tools=tools, system_prompt=system_prompt)
-    result = await agent.ainvoke(
-        {"messages": [{"role": "user", "content": request.message}]},
-        config={"recursion_limit": 12},
-    )
+    try:
+        result = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": request.message}]},
+            config={"recursion_limit": 12},
+        )
+    except (openai.APITimeoutError, openai.APIConnectionError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Model service temporarily unavailable",
+            headers={"Retry-After": "2"},
+        ) from error
+    except (GraphRecursionError, ValueError) as error:
+        if isinstance(error, GraphRecursionError) or "tool call budget exhausted" in str(error):
+            return ChatResponse(
+                reply=ensure_doctor_address("本次思考或工具调用次数已达上限，请简化问题后再试一次。")
+            )
+        raise
     messages = result.get("messages", [])
     assistant_messages = [item for item in messages if isinstance(item, AIMessage)]
     raw_reply = message_text(assistant_messages[-1]) if assistant_messages else "我暂时没有组织好回答，请再说一次。"
@@ -375,9 +420,9 @@ async def _run_chat(request: ChatRequest) -> ChatResponse:
     action = None
     for item in messages:
         if isinstance(item, ToolMessage):
-            action = find_client_action(item.content) or find_client_action(item.additional_kwargs)
-            if action:
-                break
+            found = find_client_action(item.content) or find_client_action(item.additional_kwargs)
+            if found:
+                action = found
 
     recommendation_map: dict[int, FoodRecommendation] = {}
     for item in messages:
@@ -388,9 +433,9 @@ async def _run_chat(request: ChatRequest) -> ChatResponse:
     comment_draft = None
     for item in messages:
         if isinstance(item, ToolMessage):
-            comment_draft = find_comment_draft(item.content) or find_comment_draft(item.additional_kwargs)
-            if comment_draft:
-                break
+            found = find_comment_draft(item.content) or find_comment_draft(item.additional_kwargs)
+            if found:
+                comment_draft = found
 
     return ChatResponse(
         reply=reply,

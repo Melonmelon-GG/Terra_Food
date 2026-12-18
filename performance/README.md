@@ -37,13 +37,8 @@ Use `1000`, `10000`, and `50000` for S, M, and L. Run baseline and changed commi
 with the same project settings, dataset size, network profile, and host conditions.
 The runner is intentionally outside the 1,728 MiB service budget.
 
-Before cleanup, save `docker stats --no-stream`, service logs with secrets removed,
+## Image variants
+
+Image variants are processed automatically by `ImageVariantTask` on upload. Before cleanup, save `docker stats --no-stream`, service logs with secrets removed,
 the application commit, image digests, migration list, and JSON result files. After
 cleanup, verify that no containers, networks, or volumes remain for the run ID.
-
-## Historical image variants
-
-`dayanfood-backend/scripts/backfill-image-variants.sh` is manual and defaults to a
-dry run with batches of 100. It only registers files in the configured local upload
-directory. Run it against a backup-restored isolated environment before scheduling
-any production operation.

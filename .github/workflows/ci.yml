@@ -29,6 +29,19 @@ jobs:
     name: Backend (Java 21)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-mysql-root-password
+          MYSQL_DATABASE: dayan_food
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci-mysql-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
 
     steps:
       - name: Checkout repository
@@ -45,6 +58,24 @@ jobs:
       - name: Compile and test backend
         working-directory: dayanfood-backend
         run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Initialize MySQL schema and run real MySQL flow tests
+        working-directory: dayanfood-backend
+        env:
+          RUN_MYSQL_FLOW_TESTS: "true"
+          DB_URL: "jdbc:mysql://127.0.0.1:3306/dayan_food?useSSL=false&allowPublicKeyRetrieval=true&useAffectedRows=true"
+          DB_USERNAME: root
+          DB_PASSWORD: ci-mysql-root-password
+        run: |
+          mysql_cid=$(docker ps -qf ancestor=mysql:8.4 | head -n 1)
+          for f in $(ls -v src/main/resources/db/migration/V*.sql); do
+            if [ -n "$mysql_cid" ]; then
+              docker exec -i "$mysql_cid" mysql --default-character-set=utf8mb4 -u root -pci-mysql-root-password dayan_food < "$f"
+            else
+              mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -pci-mysql-root-password dayan_food < "$f"
+            fi
+          done
+          mvn --batch-mode --no-transfer-progress -Dtest=CollectionMysqlTests test
 
   frontend:
     name: Frontend (Vue)
@@ -69,6 +100,16 @@ jobs:
       - name: Type-check and build
         working-directory: web
         run: npm run build
+
+      - name: Verify OSM build contract
+        working-directory: web
+        run: |
+          cfg=$(mktemp)
+          chmod 600 "$cfg"
+          printf '{"api_base_url":"/api","map_provider":"osm","schema":1,"tianditu_key":""}' > "$cfg"
+          sha=$(sha256sum "$cfg" | awk '{print $1}')
+          TERRA_FRONTEND_CONFIG="$cfg" FRONTEND_CONFIG_SHA256="$sha" node ../ops/build_frontend.mjs
+          rm -f "$cfg"
 
   agent:
     name: Agent (Python)
@@ -113,8 +154,6 @@ jobs:
       AGENT_INTERNAL_TOKEN: ci-dummy-agent-token-at-least-32-characters
       MCP_INTERNAL_TOKEN: ci-dummy-mcp-token-at-least-32-characters
       MCP_BACKEND_TOKEN: ci-dummy-mcp-backend-token-at-least-32-characters
-      MINIO_ROOT_USER: ci-dummy-minio-user
-      MINIO_ROOT_PASSWORD: ci-dummy-minio-password
       OPENAI_API_KEY: ci-dummy-model-key
 
     steps:
@@ -123,3 +162,16 @@ jobs:
 
       - name: Validate Docker Compose
         run: docker compose --profile agent config --quiet
+
+      - name: Validate performance Compose
+        run: |
+          cfg=$(mktemp)
+          chmod 600 "$cfg"
+          printf '{"api_base_url":"/api","map_provider":"osm","schema":1,"tianditu_key":""}' > "$cfg"
+          PERF_DB_PASSWORD=ci-dummy-perf-db \
+          PERF_REDIS_PASSWORD=ci-dummy-perf-redis \
+          PERF_ADMIN_PASSWORD=ci-dummy-perf-admin \
+          PERF_FRONTEND_CONFIG="$cfg" \
+          PERF_FRONTEND_CONFIG_SHA256="$(sha256sum "$cfg" | awk '{print $1}')" \
+          docker compose -f performance/compose.yml config --quiet
+          rm -f "$cfg"

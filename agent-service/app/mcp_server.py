@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import os
 import secrets
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -22,12 +24,31 @@ class StaticServiceTokenVerifier(TokenVerifier):
             return None
         return AccessToken(token=token, client_id="terra-agent-api", scopes=["tools:invoke"])
 
+
+_http_client: httpx.AsyncClient | None = None
+_http_client_base_url: str | None = None
+
+
+@asynccontextmanager
+async def _lifespan(_server: FastMCP) -> AsyncIterator[None]:
+    global _http_client, _http_client_base_url
+    try:
+        yield
+    finally:
+        client = _http_client
+        _http_client = None
+        _http_client_base_url = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
+
+
 mcp = FastMCP(
     "Terra Food Tools",
     instructions="提供菜品热度推荐、浏览足迹推荐和客户端音乐切换动作。",
     host="0.0.0.0",
     port=8091,
     json_response=True,
+    lifespan=_lifespan,
     token_verifier=StaticServiceTokenVerifier(),
     auth=AuthSettings(
         issuer_url=AnyHttpUrl("http://agent-api:8090"),
@@ -37,14 +58,16 @@ mcp = FastMCP(
 )
 
 
-_http_client: httpx.AsyncClient | None = None
-_http_client_base_url: str | None = None
-
-
 def _get_http_client() -> httpx.AsyncClient:
     global _http_client, _http_client_base_url
     if _http_client is None or _http_client.is_closed or _http_client_base_url != BACKEND_URL:
-        _http_client = httpx.AsyncClient(base_url=BACKEND_URL, timeout=12.0)
+        stale = _http_client
+        if stale is not None and not stale.is_closed:
+            try:
+                asyncio.get_running_loop().create_task(stale.aclose())
+            except RuntimeError:
+                pass
+        _http_client = httpx.AsyncClient(base_url=BACKEND_URL, timeout=11.0)
         _http_client_base_url = BACKEND_URL
     return _http_client
 
