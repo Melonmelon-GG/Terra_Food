@@ -220,4 +220,28 @@ class TransportTests(unittest.TestCase):
         self.assertFalse(any('merge' in call.args[0] for call in command.call_args_list))
 
 
+class NginxTemplateTests(unittest.TestCase):
+    def test_nginx_template_preserves_updater_invariant_and_security_headers(self):
+        import re
+        conf = (Path(__file__).resolve().parents[2] / 'performance' / 'nginx.conf').read_text(encoding='utf-8')
+        self.assertEqual(conf.count('    listen 80;'), 1)
+        self.assertNotIn('real_ip_header', conf)
+        headers = [
+            ('X-Content-Type-Options', '"nosniff"'),
+            ('Referrer-Policy', '"strict-origin-when-cross-origin"'),
+            ('X-Frame-Options', '"DENY"'),
+            ('Content-Security-Policy', '"frame-ancestors \'none\'"'),
+            ('Permissions-Policy', '"camera=(), microphone=(), geolocation=(self)"'),
+            ('Cross-Origin-Opener-Policy', '"same-origin-allow-popups"'),
+        ]
+        for name, _ in headers:
+            self.assertIn(f'proxy_hide_header {name};', conf)
+        blocks = re.findall(r'location\s+[^{]+\{([^}]*)\}', conf)
+        self.assertGreaterEqual(len(blocks), 8)
+        for block in blocks:
+            if 'add_header ' in block:
+                for name, value in headers:
+                    self.assertIn(f'add_header {name} {value} always;', block)
+
+
 if __name__=='__main__': unittest.main()

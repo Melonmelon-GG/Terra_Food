@@ -620,7 +620,7 @@ watch(archiveTab, () => { void loadProfile(false) }, { immediate: true })
         <div v-if="favorites.length" class="favorite-grid">
           <article v-for="food in favorites" :key="food.id" class="favorite-card">
             <RouterLink :to="`/foods/${food.id}`" class="favorite-cover">
-              <img v-if="food.imageUrl" :src="food.imageUrl" :alt="food.name">
+              <img v-if="food.imageUrl" :src="food.imageUrl" :alt="food.name" loading="lazy" decoding="async">
               <span v-else>{{ food.name.slice(0, 1) }}</span>
             </RouterLink>
             <div>
@@ -672,7 +672,7 @@ watch(archiveTab, () => { void loadProfile(false) }, { immediate: true })
             <div v-if="item.matches?.length" class="wishlist-matches">
               <strong>{{ t('profile.wishlistMatchTitle') }}</strong>
               <RouterLink v-for="match in item.matches || []" :key="match.food.id" :to="`/foods/${match.food.id}`">
-                <img v-if="match.food.imageUrl" :src="match.food.imageUrl" :alt="match.food.name">
+                <img v-if="match.food.imageUrl" :src="match.food.imageUrl" :alt="match.food.name" loading="lazy" decoding="async">
                 <span v-else class="wishlist-match-fallback">{{ match.food.name.slice(0, 1) }}</span>
                 <span>
                   <b>{{ match.food.name }}</b>
@@ -699,7 +699,7 @@ watch(archiveTab, () => { void loadProfile(false) }, { immediate: true })
             <input :disabled="checkinSaving === item.id" v-model="checkinDraft.eatenOn" type="date" required>
             <select :disabled="checkinSaving === item.id" v-model="checkinDraft.visibility"><option value="PUBLIC">{{ t('detail.checkinPublic') }}</option><option value="PRIVATE">{{ t('detail.checkinPrivate') }}</option></select>
             <textarea :disabled="checkinSaving === item.id" v-model="checkinDraft.note" maxlength="500" :placeholder="t('audit.diaryPlaceholder')"></textarea>
-            <div><button :disabled="checkinSaving === item.id">{{ t('audit.save') }}</button><button type="button" @click="checkinEditing = undefined">{{ t('common.cancel') }}</button></div>
+            <div><button type="submit" :disabled="checkinSaving === item.id">{{ t('audit.save') }}</button><button type="button" @click="checkinEditing = undefined">{{ t('common.cancel') }}</button></div>
           </form>
           <template v-else><p v-if="item.note">{{ item.note }}</p><div class="checkin-actions"><button type="button" @click="editCheckin(item)">{{ t('audit.edit') }}</button><button type="button" :disabled="checkinSaving === item.id" @click="removeCheckin(item)">{{ t('audit.delete') }}</button></div></template>
         </article>
@@ -781,7 +781,7 @@ watch(archiveTab, () => { void loadProfile(false) }, { immediate: true })
         </div>
         <div v-else-if="selectedAchievement" class="selected-etching">
           <div class="selected-etching-image">
-            <img :src="selectedAchievement.imageUrl" :alt="selectedAchievement.name">
+            <img :src="selectedAchievement.imageUrl" :alt="selectedAchievement.name" loading="lazy" decoding="async">
           </div>
           <strong>{{ selectedAchievement.name }}</strong>
           <p>{{ selectedAchievement.description }}</p>
@@ -818,7 +818,7 @@ watch(archiveTab, () => { void loadProfile(false) }, { immediate: true })
             :disabled="achievementSaving !== undefined"
             @click="chooseAchievement(achievement.id)"
           >
-            <img :src="achievement.imageUrl" :alt="achievement.name">
+            <img :src="achievement.imageUrl" :alt="achievement.name" loading="lazy" decoding="async">
             <span>
               <strong>{{ achievement.name }}</strong>
               <small>

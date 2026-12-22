@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createEtching, updateEtching } from '../api'
 import { apiErrorMessage } from '../apiError'
@@ -15,6 +15,8 @@ const normalizeLayer = (colors?: string[]) => [...(colors || []), ...empty()].sl
 const name = ref(props.design?.name || '')
 const layerOne = ref(normalizeLayer(props.design?.layerOne))
 const selectedColor = ref('#9a352e')
+const dialogEl = ref<HTMLElement>()
+let previousFocus: HTMLElement | null = null
 const saving = ref(false)
 const error = ref('')
 const palette = ['#9A352E', '#D46A4C', '#E2A84B', '#F2D787', '#6E8B57', '#397B78', '#4B6F9A', '#65558F', '#9A6680', '#3C302A', '#F5E9D2', '#FFFFFF']
@@ -35,12 +37,31 @@ async function save() {
     emit('saved', saved)
   } catch (cause) { error.value = apiErrorMessage(cause, t('etching.saveError')) } finally { saving.value = false }
 }
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !saving.value && !event.defaultPrevented) {
+    event.preventDefault()
+    emit('close')
+  }
+}
+
+onMounted(async () => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  window.addEventListener('keydown', handleKeydown)
+  await nextTick()
+  const target = dialogEl.value?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+  ;(target ?? dialogEl.value)?.focus()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (previousFocus?.isConnected) previousFocus.focus()
+})
 </script>
 
 <template>
   <div class="etching-studio-mask" @click.self="!saving && emit('close')">
-    <section class="etching-studio" role="dialog" aria-modal="true" :aria-label="t('etching.studioTitle')">
-      <header><div><small>{{ t('etching.eyebrow') }}</small><h2>{{ design ? t('etching.editTitle') : t('etching.createTitle') }}</h2></div><button type="button" :disabled="saving" @click="emit('close')">×</button></header>
+    <section ref="dialogEl" class="etching-studio" role="dialog" aria-modal="true" :aria-label="t('etching.studioTitle')" tabindex="-1">
+      <header><div><small>{{ t('etching.eyebrow') }}</small><h2>{{ design ? t('etching.editTitle') : t('etching.createTitle') }}</h2></div><button type="button" :aria-label="t('audit.close')" :disabled="saving" @click="emit('close')">×</button></header>
       <div class="etching-studio-layout">
         <div class="etching-canvas-wrap">
           <HexEtching :layer-one="layerOne" editable @paint="paint" />
@@ -50,7 +71,7 @@ async function save() {
           <label>{{ t('etching.name') }}<input v-model="name" maxlength="50"></label>
           <div class="etching-palette"><button v-for="color in palette" :key="color" type="button" :style="{ background: color }" :class="{ active: selectedColor === color }" :aria-label="color" @click="selectedColor = color" /><label class="custom-color"><input v-model="selectedColor" type="color"><span>＋</span></label><button type="button" class="eraser" :class="{ active: selectedColor === '' }" @click="selectedColor = ''">{{ t('etching.eraser') }}</button></div>
           <button type="button" class="clear-layer" @click="clearLayer">{{ t('etching.clearLayer') }}</button>
-          <p>{{ t('etching.colorCount', { count: paintedCount }) }}</p><p v-if="error" class="form-error">{{ error }}</p>
+          <p>{{ t('etching.colorCount', { count: paintedCount }) }}</p><p v-if="error" class="form-error" role="alert">{{ error }}</p>
         </div>
       </div>
       <footer><button type="button" :disabled="saving" @click="emit('close')">{{ t('common.cancel') }}</button><button type="button" :disabled="saving" @click="save">{{ saving ? t('etching.saving') : t('etching.save') }}</button></footer>

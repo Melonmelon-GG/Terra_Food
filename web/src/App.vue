@@ -121,7 +121,7 @@ async function logout() {
       <span></span>
     </button>
 
-    <nav id="primary-navigation" :class="{ 'is-open': mobileNavOpen }" @click="mobileNavOpen = false">
+    <nav id="primary-navigation" :aria-label="t('common.primaryNav')" :class="{ 'is-open': mobileNavOpen }" @click="mobileNavOpen = false">
       <RouterLink v-if="route.path !== '/login'" to="/" @click.prevent="navigateHome">
         {{ t('common.catalog') }}
       </RouterLink>
@@ -135,10 +135,10 @@ async function logout() {
       <RouterLink v-if="!auth.currentUser.value && !isAuthFlowPage" to="/login">
         {{ t('common.login') }}
       </RouterLink>
-      <button v-if="auth.currentUser.value" class="account-link" @click="logout">
+      <button v-if="auth.currentUser.value" type="button" class="account-link" @click="logout">
         {{ auth.currentUser.value.displayName }} · {{ t('common.logout') }}
       </button>
-      <button class="language-switch" :aria-label="nextLocaleLabel" @click="toggleLocale">
+      <button type="button" class="language-switch" :aria-label="nextLocaleLabel" @click="toggleLocale">
         {{ nextLocaleLabel }}
       </button>
       <label class="theme-toggle">

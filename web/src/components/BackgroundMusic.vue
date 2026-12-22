@@ -7,19 +7,19 @@
         <div class="song-info"><div class="title">{{ currentMusic.name }}</div><div class="artist">{{ currentMusic.artist || '未知艺人' }}</div></div>
         <div class="progress-container" @click="seekAudio"><div class="progress-bar" :style="{width: progress + '%'}"/><div class="time-display">{{ formatTime(currentTime) }} / {{ formatTime(duration) }}</div></div>
         <div class="main-controls">
-          <button class="playlist-btn" title="播放列表" @click="togglePlaylist">☷</button>
-          <button title="上一首" @click="handlePrev">|◀</button>
-          <button class="play-btn" @click="toggleMusic" :aria-label="isMusicPlaying ? '暂停' : '播放'"><span v-if="isMusicPlaying">Ⅱ</span><span v-else>▶</span></button>
-          <button title="下一首" @click="handleNext">▶|</button>
-          <button title="静音" @click="toggleMute">{{ isMuted ? '🔇' : '🔊' }}</button>
+          <button type="button" class="playlist-btn" title="播放列表" aria-label="播放列表" :aria-expanded="showPlaylist" @click="togglePlaylist">☷</button>
+          <button type="button" title="上一首" aria-label="上一首" @click="handlePrev">|◀</button>
+          <button type="button" class="play-btn" @click="toggleMusic" :aria-label="isMusicPlaying ? '暂停' : '播放'"><span v-if="isMusicPlaying" aria-hidden="true">Ⅱ</span><span v-else aria-hidden="true">▶</span></button>
+          <button type="button" title="下一首" aria-label="下一首" @click="handleNext">▶|</button>
+          <button type="button" title="静音" aria-label="静音" :aria-pressed="isMuted" @click="toggleMute">{{ isMuted ? '🔇' : '🔊' }}</button>
           <input v-model.number="volume" type="range" min="0" max="1" step="0.01" aria-label="音量" @input="handleVolumeChange" />
         </div>
         <div class="play-mode" role="group" aria-label="播放模式">
-          <button type="button" :class="{ active: playMode === 'list' }" @click="setPlayMode('list')">列表播放</button>
-          <button type="button" :class="{ active: playMode === 'random' }" @click="setPlayMode('random')">随机播放</button>
+          <button type="button" :class="{ active: playMode === 'list' }" :aria-pressed="playMode === 'list'" @click="setPlayMode('list')">列表播放</button>
+          <button type="button" :class="{ active: playMode === 'random' }" :aria-pressed="playMode === 'random'" @click="setPlayMode('random')">随机播放</button>
         </div>
         <div v-show="showPlaylist" class="playlist">
-          <button v-for="(song, index) in musicList" :key="song.src" class="song-item" :class="{ playing: currentIndex === index }" @click="playSong(index)">
+          <button v-for="(song, index) in musicList" :key="song.src" type="button" class="song-item" :class="{ playing: currentIndex === index }" @click="playSong(index)">
             <span>{{ index + 1 }}. {{ song.name }}</span><small>{{ song.artist }}</small>
           </button>
         </div>

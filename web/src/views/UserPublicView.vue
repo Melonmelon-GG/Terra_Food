@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 
 import { getUserPublic } from '../api'
 import { apiErrorMessage } from '../apiError'
+import { setDynamicTitle } from '../pageTitle'
 import type { UserPublic } from '../types'
 import HexEtching from '../components/HexEtching.vue'
 import LandmarkBackdrop from '../components/LandmarkBackdrop.vue'
@@ -62,6 +63,14 @@ watch(
       return
     }
     void loadProfile(userId)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => profile.value?.displayName,
+  (displayName) => {
+    if (route.path.startsWith('/users/')) setDynamicTitle(displayName)
   },
   { immediate: true },
 )

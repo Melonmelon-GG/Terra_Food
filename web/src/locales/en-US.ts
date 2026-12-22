@@ -93,6 +93,7 @@ export default {
     cancel: 'Cancel',
     openMenu: 'Open navigation menu',
     closeMenu: 'Close navigation menu',
+    primaryNav: 'Primary',
   },
   footer: 'Flavors of Dayan · Preserving regional tastes and the stories behind them',
   about: {
@@ -316,6 +317,7 @@ export default {
     error: 'Yu is unavailable right now. Please try again.',
     notConfigured: 'The Agent model key or service is not configured.',
     disclaimer: 'Suggestions use site popularity, browsing history, and AI generation.',
+    recommendations: 'Recommended dishes',
     viewFood: 'View dish page',
     chat: 'Chat with Yu',
     chatPrompt: 'Yu, stay and chat with me for a while.',

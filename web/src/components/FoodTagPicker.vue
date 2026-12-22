@@ -33,6 +33,13 @@ function toggle(tag: FoodTag) {
   emit('update:modelValue', [...next])
 }
 
+function handleCreateKeydown(event: KeyboardEvent, type: FoodTag['type']) {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  void add(type)
+}
+
 async function add(type: FoodTag['type']) {
   if (props.disabled || loading.value || creating.value || controller.signal.aborted) return
   const name = draftNames.value[type].trim()
@@ -73,11 +80,11 @@ onMounted(async () => {
       </div>
       <div class="tag-create">
         <input v-model="draftNames[type]" maxlength="30" :disabled="disabled || loading"
-          :placeholder="t('tagPicker.newPlaceholder')" @keydown.enter.prevent.stop="add(type)">
+          :placeholder="t('tagPicker.newPlaceholder')" @keydown="handleCreateKeydown($event, type)">
         <button type="button" :disabled="disabled || loading || creating === type" @click="add(type)">{{ t('tagPicker.create') }}</button>
       </div>
     </div>
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
   </section>
 </template>
 

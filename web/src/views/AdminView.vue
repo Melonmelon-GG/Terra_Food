@@ -571,7 +571,7 @@ onBeforeUnmount(() => {
             <div class="archive-review-queue">
               <button v-for="dish in visibleFoods" :key="dish.id" type="button" :class="{ selected: selectedReview?.id === dish.id }"
                 :aria-pressed="selectedReview?.id === dish.id" @click="selectReview(dish.id)">
-                <img v-if="dish.imageUrl" :src="dish.imageUrl" alt="" loading="lazy">
+                <img v-if="dish.imageUrl" :src="dish.imageUrl" alt="" loading="lazy" decoding="async">
                 <span v-else class="archive-review-placeholder" aria-hidden="true">食</span>
                 <span><strong>{{ dish.name }}</strong><small>{{ dish.region.province }} · {{ dish.region.name }}</small>
                   <small>{{ dish.createdBy || t('admin.anonymousName') }}</small></span>
@@ -582,7 +582,7 @@ onBeforeUnmount(() => {
               <button class="archive-back-queue" type="button" @click="selectedReviewId = undefined">← {{ t('archive.backQueue') }}</button>
               <small>{{ t('admin.reviewManagement') }}</small>
               <h2>{{ selectedReview.name }}</h2>
-              <img v-if="selectedReview.imageUrl" class="archive-review-photo" :src="selectedReview.imageUrl" :alt="selectedReview.name">
+              <img v-if="selectedReview.imageUrl" class="archive-review-photo" :src="selectedReview.imageUrl" :alt="selectedReview.name" decoding="async">
               <dl>
                 <div><dt>{{ t('admin.region') }}</dt><dd>{{ selectedReview.region.province }} · {{ selectedReview.region.name }}</dd></div>
                 <div><dt>{{ t('admin.creator') }}</dt><dd>{{ selectedReview.creator?.displayName || selectedReview.createdBy }}</dd></div>
@@ -603,13 +603,13 @@ onBeforeUnmount(() => {
             <table>
               <thead>
                 <tr>
-                  <th>{{ t('admin.dish') }}</th>
-                  <th>{{ t('admin.region') }}</th>
-                  <th>{{ t('admin.creator') }}</th>
-                  <th>{{ t('admin.heat') }}</th>
-                  <th>{{ t('admin.reviewStatus') }}</th>
-                  <th>{{ t('admin.createdAt') }}</th>
-                  <th>{{ t('admin.actions') }}</th>
+                  <th scope="col">{{ t('admin.dish') }}</th>
+                  <th scope="col">{{ t('admin.region') }}</th>
+                  <th scope="col">{{ t('admin.creator') }}</th>
+                  <th scope="col">{{ t('admin.heat') }}</th>
+                  <th scope="col">{{ t('admin.reviewStatus') }}</th>
+                  <th scope="col">{{ t('admin.createdAt') }}</th>
+                  <th scope="col">{{ t('admin.actions') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -627,7 +627,7 @@ onBeforeUnmount(() => {
                         <button class="admin-user-action" type="button" :disabled="pendingFoodIds.has(food.id)" @click="reviewSubmission(food, 'APPROVED')">{{ t('admin.approve') }}</button>
                         <button class="danger-button" type="button" :disabled="pendingFoodIds.has(food.id)" @click="reviewSubmission(food, 'REJECTED')">{{ t('admin.reject') }}</button>
                       </template>
-                      <button class="danger-button" :disabled="pendingFoodIds.has(food.id)" @click="removeFood(food)">{{ t('admin.delete') }}</button>
+                      <button type="button" class="danger-button" :disabled="pendingFoodIds.has(food.id)" @click="removeFood(food)">{{ t('admin.delete') }}</button>
                     </div>
                   </td>
                 </tr>
@@ -665,8 +665,8 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="foodTagsLoading" class="state">{{ t('admin.loading') }}</p>
         <p v-else-if="error" class="state error">{{ error }}</p>
-        <div v-else class="admin-table-wrap"><table><thead><tr><th>ID</th><th>{{ t('admin.tagName') }}</th><th>{{ t('admin.tagType') }}</th><th>{{ t('admin.status') }}</th><th>{{ t('admin.createdAt') }}</th><th>{{ t('admin.actions') }}</th></tr></thead>
-          <tbody><tr v-for="tag in foodTags" :key="tag.id"><td>{{ tag.id }}</td><td><strong>{{ tag.name }}</strong></td><td>{{ t(`home.tagType${tag.type}`) }}</td><td>{{ tag.status }}</td><td>{{ formatDateTime(tag.createdAt) }}</td><td><div class="admin-user-actions"><button v-if="tag.status === 'PENDING'" class="admin-user-action" @click="setTagStatus(tag, 'APPROVED')">{{ t('admin.approve') }}</button><button v-if="tag.status === 'PENDING'" class="danger-button" @click="setTagStatus(tag, 'REJECTED')">{{ t('admin.reject') }}</button><button class="admin-user-action" @click="renameTag(tag)">{{ t('admin.rename') }}</button><button v-if="tag.status !== 'MERGED'" class="admin-user-action" @click="mergeTag(tag)">{{ t('admin.merge') }}</button><button v-if="canManageRoles && tag.status !== 'DISABLED'" class="danger-button" @click="setTagStatus(tag, 'DISABLED')">{{ t('admin.disable') }}</button></div></td></tr></tbody>
+        <div v-else class="admin-table-wrap"><table><thead><tr><th scope="col">ID</th><th scope="col">{{ t('admin.tagName') }}</th><th scope="col">{{ t('admin.tagType') }}</th><th scope="col">{{ t('admin.status') }}</th><th scope="col">{{ t('admin.createdAt') }}</th><th scope="col">{{ t('admin.actions') }}</th></tr></thead>
+          <tbody><tr v-for="tag in foodTags" :key="tag.id"><td>{{ tag.id }}</td><td><strong>{{ tag.name }}</strong></td><td>{{ t(`home.tagType${tag.type}`) }}</td><td>{{ tag.status }}</td><td>{{ formatDateTime(tag.createdAt) }}</td><td><div class="admin-user-actions"><button v-if="tag.status === 'PENDING'" type="button" class="admin-user-action" @click="setTagStatus(tag, 'APPROVED')">{{ t('admin.approve') }}</button><button v-if="tag.status === 'PENDING'" type="button" class="danger-button" @click="setTagStatus(tag, 'REJECTED')">{{ t('admin.reject') }}</button><button type="button" class="admin-user-action" @click="renameTag(tag)">{{ t('admin.rename') }}</button><button v-if="tag.status !== 'MERGED'" type="button" class="admin-user-action" @click="mergeTag(tag)">{{ t('admin.merge') }}</button><button v-if="canManageRoles && tag.status !== 'DISABLED'" type="button" class="danger-button" @click="setTagStatus(tag, 'DISABLED')">{{ t('admin.disable') }}</button></div></td></tr></tbody>
         </table></div>
         <div class="admin-pagination"><button type="button" :disabled="foodTagsLoading || foodTagsPage <= 1" @click="loadFoodTags(foodTagsPage - 1)">{{ t('home.prevPage') }}</button><span>{{ foodTagsPage }} / {{ Math.max(1, Math.ceil(foodTagsTotal / 50)) }}</span><button type="button" :disabled="foodTagsLoading || foodTagsPage * 50 >= foodTagsTotal" @click="loadFoodTags(foodTagsPage + 1)">{{ t('home.nextPage') }}</button></div>
       </template>
@@ -688,15 +688,15 @@ onBeforeUnmount(() => {
             <table>
               <thead>
                 <tr>
-                  <th>{{ t('admin.userId') }}</th>
-                  <th>{{ t('admin.username') }}</th>
-                  <th>{{ t('admin.displayName') }}</th>
-                  <th>{{ t('admin.email') }}</th>
-                  <th>{{ t('admin.signature') }}</th>
-                  <th>{{ t('admin.role') }}</th>
-                  <th>{{ t('admin.status') }}</th>
-                  <th>{{ t('admin.createdAt') }}</th>
-                  <th>{{ t('admin.actions') }}</th>
+                  <th scope="col">{{ t('admin.userId') }}</th>
+                  <th scope="col">{{ t('admin.username') }}</th>
+                  <th scope="col">{{ t('admin.displayName') }}</th>
+                  <th scope="col">{{ t('admin.email') }}</th>
+                  <th scope="col">{{ t('admin.signature') }}</th>
+                  <th scope="col">{{ t('admin.role') }}</th>
+                  <th scope="col">{{ t('admin.status') }}</th>
+                  <th scope="col">{{ t('admin.createdAt') }}</th>
+                  <th scope="col">{{ t('admin.actions') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -777,13 +777,13 @@ onBeforeUnmount(() => {
     </section>
 
     <div v-if="viewingFood" class="modal-mask" @click.self="viewingFood = null">
-      <section class="admin-detail-modal">
+      <section class="admin-detail-modal" role="dialog" aria-modal="true" :aria-label="viewingFood.name">
         <div class="modal-title">
           <div>
             <small>{{ t('admin.reviewManagement') }}</small>
             <h2>{{ viewingFood.name }}</h2>
           </div>
-          <button class="icon-button" @click="viewingFood = null">×</button>
+          <button class="icon-button" type="button" :aria-label="t('audit.close')" @click="viewingFood = null">×</button>
         </div>
 
         <div
@@ -853,13 +853,13 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="reviewingUser" class="modal-mask" @click.self="reviewingUser = null">
-      <section class="admin-detail-modal">
+      <section class="admin-detail-modal" role="dialog" aria-modal="true" :aria-label="t('admin.reviewItems', { name: reviewingUser.displayName || reviewingUser.username })">
         <div class="modal-title">
           <div>
             <small>{{ t('admin.eyebrow') }}</small>
             <h2>{{ t('admin.reviewItems', { name: reviewingUser.displayName || reviewingUser.username }) }}</h2>
           </div>
-          <button class="icon-button" type="button" @click="reviewingUser = null">×</button>
+          <button class="icon-button" type="button" :aria-label="t('audit.close')" @click="reviewingUser = null">×</button>
         </div>
 
         <p v-if="!reviewingUser.pendingReviews?.length" class="admin-detail-empty">{{ t('admin.noPending') }}</p>

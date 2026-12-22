@@ -143,12 +143,12 @@ onUnmounted(() => { active = false; window.clearInterval(timer) })
         </div>
         <form v-else class="login-form" @submit.prevent="submitLogin">
           <div class="login-role-tabs"><button type="button" :class="{ active: loginForm.role === 'USER' }" @click="loginForm.role='USER'">{{ t('login.user') }}</button><button type="button" :class="{ active: loginForm.role === 'ADMIN' }" @click="loginForm.role='ADMIN'">{{ t('login.admin') }}</button></div>
-          <label>{{ t('login.username') }}<input v-model.trim="loginForm.username" autocomplete="username" required autofocus></label>
-          <label>{{ t('login.password') }}<input v-model="loginForm.password" type="password" autocomplete="current-password" required></label>
+          <label>{{ t('login.username') }}<input v-model.trim="loginForm.username" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required autofocus></label>
+          <label>{{ t('login.password') }}<input v-model="loginForm.password" type="password" autocomplete="current-password" enterkeyhint="done" required></label>
           <p v-if="route.query.registered === '1'" class="form-success">{{ t('login.registrationSuccess') }}</p>
           <p v-if="resetSucceeded" class="form-success" role="status">{{ t('login.resetSuccess') }}</p>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-          <button class="login-submit" :disabled="busy">{{ busy ? t('login.loggingIn') : t('login.submit') }}</button>
+          <button type="submit" class="login-submit" :disabled="busy">{{ busy ? t('login.loggingIn') : t('login.submit') }}</button>
         </form>
         <PasswordResetForm v-if="!auth.currentUser.value" @reset="handlePasswordReset" />
       </div>
@@ -156,18 +156,18 @@ onUnmounted(() => { active = false; window.clearInterval(timer) })
       <form v-else class="login-form register-compact-form" @submit.prevent="submitRegister">
         <div class="login-heading"><small>{{ t('register.welcome') }}</small><h2>{{ t('register.title') }}</h2></div>
         <div class="auth-field-grid">
-          <label>{{ t('register.username') }}<input v-model.trim="registerForm.username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" autocomplete="username" required></label>
-          <label>{{ t('register.displayName') }}<input v-model.trim="registerForm.displayName" minlength="2" maxlength="50" required></label>
+          <label>{{ t('register.username') }}<input v-model.trim="registerForm.username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></label>
+          <label>{{ t('register.displayName') }}<input v-model.trim="registerForm.displayName" minlength="2" maxlength="50" autocomplete="nickname" enterkeyhint="next" required></label>
         </div>
-        <label>{{ t('register.email') }}<input v-model.trim="registerForm.email" type="email" maxlength="254" autocomplete="email" required></label>
-        <div class="captcha-block"><span>{{ captcha?.question || t('register.captchaLoading') }}</span><input v-model.trim="captchaAnswer" inputmode="numeric" :disabled="!captcha"><button type="button" :disabled="!captcha || sendingCode || codeCooldown > 0" @click="sendCode">{{ codeCooldown > 0 ? t('register.resendCode', { seconds: codeCooldown }) : t('register.sendCode') }}</button></div>
-        <label>{{ t('register.verificationCode') }}<input v-model.trim="registerForm.verificationCode" inputmode="numeric" maxlength="6" required></label>
+        <label>{{ t('register.email') }}<input v-model.trim="registerForm.email" type="email" maxlength="254" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></label>
+        <div class="captcha-block"><span>{{ captcha?.question || t('register.captchaLoading') }}</span><input v-model.trim="captchaAnswer" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" :disabled="!captcha"><button type="button" :disabled="!captcha || sendingCode || codeCooldown > 0" @click="sendCode">{{ codeCooldown > 0 ? t('register.resendCode', { seconds: codeCooldown }) : t('register.sendCode') }}</button></div>
+        <label>{{ t('register.verificationCode') }}<input v-model.trim="registerForm.verificationCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></label>
         <div class="auth-field-grid">
-          <label>{{ t('register.password') }}<input v-model="registerForm.password" type="password" minlength="8" maxlength="16" pattern="^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]+$" autocomplete="new-password" required></label>
-          <label>{{ t('register.confirmPassword') }}<input v-model="registerForm.confirmPassword" type="password" minlength="8" maxlength="16" autocomplete="new-password" required></label>
+          <label>{{ t('register.password') }}<input v-model="registerForm.password" type="password" minlength="8" maxlength="16" pattern="^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]+$" autocomplete="new-password" enterkeyhint="next" required></label>
+          <label>{{ t('register.confirmPassword') }}<input v-model="registerForm.confirmPassword" type="password" minlength="8" maxlength="16" autocomplete="new-password" enterkeyhint="done" required></label>
         </div>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-        <button class="login-submit" :disabled="busy">{{ busy ? t('register.registering') : t('register.submit') }}</button>
+        <button type="submit" class="login-submit" :disabled="busy">{{ busy ? t('register.registering') : t('register.submit') }}</button>
       </form>
     </div>
   </section>

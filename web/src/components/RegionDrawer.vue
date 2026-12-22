@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Region } from '../types'
@@ -21,6 +21,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const activeProvince = ref('')
 const searchKeyword = ref('')
+const drawerEl = ref<HTMLElement>()
+let previousFocus: HTMLElement | null = null
 
 const normalizedKeyword = computed(() => searchKeyword.value.trim().toLowerCase())
 const selectedRegion = computed(() => props.regions.find((region) => region.id === props.modelValue))
@@ -58,10 +60,18 @@ const searchResults = computed(() => {
 
 watch(
   () => props.open,
-  (open) => {
+  async (open, wasOpen) => {
     if (open) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       activeProvince.value = selectedRegion.value?.province || ''
       searchKeyword.value = ''
+      await nextTick()
+      const closeBtn = drawerEl.value?.querySelector<HTMLElement>('.region-drawer-close')
+      const fallback = drawerEl.value?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+      ;(closeBtn ?? fallback ?? drawerEl.value)?.focus()
+    } else if (wasOpen && previousFocus?.isConnected) {
+      previousFocus.focus()
+      previousFocus = null
     }
   },
   { immediate: true },
@@ -83,18 +93,23 @@ function chooseRegion(region: Region) {
 
 function handleKeydown(event: KeyboardEvent) {
   if (props.open && event.key === 'Escape') {
+    event.preventDefault()
+    event.stopImmediatePropagation()
     emit('close')
   }
 }
 
 onMounted(() => window.addEventListener('keydown', handleKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (props.open && previousFocus?.isConnected) previousFocus.focus()
+})
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="open" class="region-drawer-mask" @click.self="emit('close')">
-      <aside class="region-drawer" role="dialog" aria-modal="true" :aria-label="t('regionPicker.title')">
+      <aside ref="drawerEl" class="region-drawer" role="dialog" aria-modal="true" :aria-label="t('regionPicker.title')" tabindex="-1">
         <header class="region-drawer-header">
           <div>
             <small>{{ t('regionPicker.eyebrow') }}</small>
@@ -119,6 +134,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
           <input
             v-model="searchKeyword"
             type="search"
+            enterkeyhint="search"
             :placeholder="t('regionPicker.searchPlaceholder')"
             :aria-label="t('regionPicker.searchPlaceholder')"
           >

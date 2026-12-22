@@ -2,10 +2,11 @@
 <html lang="zh-CN">
 
   <head>
-    <script>try{const t=localStorage.getItem('terra-food.theme');const d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.style.colorScheme=d?'dark':'light'}catch{}</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#781f1f">
+    <script>try{const t=localStorage.getItem('terra-food.theme');const m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t==='light'||t==='dark'?t:'light dark';const d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.style.colorScheme=d?'dark':'light'}catch{}</script>
     <title>大炎珍馐志</title>
 </head>
 

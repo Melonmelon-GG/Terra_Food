@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../auth'
 import { apiErrorMessage } from '../apiError'
 import { createFoodContext } from '../foodContext'
+import { setDynamicTitle } from '../pageTitle'
 import type { Food, FoodComment, FoodLikeStatus } from '../types'
 import LandmarkBackdrop from '../components/LandmarkBackdrop.vue'
 import '../archive.css'
@@ -96,6 +97,9 @@ watch([() => food.value?.id, () => currentUser.value?.id, () => auth.sessionConf
 
 const imageFailed = ref(false)
 watch(() => food.value?.imageUrl, () => { imageFailed.value = false })
+watch(() => food.value?.name, (name) => {
+  if (route.path.startsWith('/foods/')) setDynamicTitle(name)
+}, { immediate: true })
 const ingredientTags = computed(() => [...new Set((food.value?.ingredients || '').split(/[、，,；;\n]+/).map(value => value.trim()).filter(Boolean))].slice(0, 5))
 
 function avatarInitial(name: string): string {
@@ -389,6 +393,7 @@ onBeforeUnmount(() => {
             class="like-button"
             :class="{ liked: likeStatus.likedByMe }"
             :disabled="statusLoading || liking"
+            :aria-pressed="likeStatus.likedByMe"
             type="button"
             @click="toggleLike"
           >
@@ -399,6 +404,7 @@ onBeforeUnmount(() => {
             class="collection-button"
             :class="{ active: favorited }"
             :disabled="statusLoading || collectionSaving !== undefined"
+            :aria-pressed="Boolean(favorited)"
             type="button"
             @click="toggleFavorite"
           >
@@ -409,6 +415,7 @@ onBeforeUnmount(() => {
             class="collection-button"
             :class="{ active: wishlistListed }"
             :disabled="statusLoading || collectionSaving !== undefined"
+            :aria-pressed="wishlistListed"
             type="button"
             @click="addToWishlist"
           >
@@ -416,7 +423,7 @@ onBeforeUnmount(() => {
             {{ wishlistListed ? t('detail.wishlistAdded') : t('detail.addWishlist') }}
           </button>
         </div>
-        <p v-if="collectionError" class="collection-action-error" aria-live="polite">{{ collectionError }}</p>
+        <p v-if="collectionError" class="collection-action-error" role="alert">{{ collectionError }}</p>
       </div>
     <section class="food-creator">
       <RouterLink
@@ -491,6 +498,8 @@ onBeforeUnmount(() => {
           <img
             v-if="currentUser.avatarUrl"
             :src="currentUser.avatarUrl"
+            loading="lazy"
+            decoding="async"
             :alt="t('detail.userAvatar', { name: currentUser.displayName })"
           >
           <span v-else>{{ avatarInitial(currentUser.displayName) }}</span>
@@ -515,7 +524,7 @@ onBeforeUnmount(() => {
           />
           <div class="comment-form-actions">
             <small>{{ commentContent.length }}/500</small>
-            <button :disabled="submittingComment">
+            <button type="submit" :disabled="submittingComment">
               {{ submittingComment ? t('detail.commentSubmitting') : (checkinMode ? t('detail.checkinSubmit') : t('detail.commentSubmit')) }}
             </button>
           </div>
@@ -526,7 +535,7 @@ onBeforeUnmount(() => {
         <RouterLink :to="{ path: '/login', query: { redirect: route.fullPath } }">{{ t('detail.loginToComment') }}</RouterLink>
       </p>
 
-      <p v-if="commentError" class="form-error comment-message">{{ commentError }}</p>
+      <p v-if="commentError" class="form-error comment-message" role="alert">{{ commentError }}</p>
       <p v-if="commentsLoading" class="comment-state">{{ t('detail.commentsLoading') }}</p>
       <p v-else-if="comments.length === 0" class="comment-state">{{ t('detail.commentsEmpty') }}</p>
 
@@ -541,6 +550,8 @@ onBeforeUnmount(() => {
               <img
                 v-if="comment.author.avatarUrl"
                 :src="comment.author.avatarUrl"
+                loading="lazy"
+                decoding="async"
                 :alt="t('detail.userAvatar', { name: comment.author.displayName })"
               >
               <span v-else>{{ avatarInitial(comment.author.displayName) }}</span>
@@ -550,6 +561,8 @@ onBeforeUnmount(() => {
             <img
               v-if="comment.author.avatarUrl"
               :src="comment.author.avatarUrl"
+              loading="lazy"
+              decoding="async"
               :alt="t('detail.userAvatar', { name: comment.author.displayName })"
             >
             <span v-else>{{ avatarInitial(comment.author.displayName) }}</span>

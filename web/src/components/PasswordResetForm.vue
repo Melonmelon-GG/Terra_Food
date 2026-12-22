@@ -195,6 +195,10 @@ onUnmounted(() => {
           aria-describedby="reset-username-hint reset-username-error"
           @input="edited('username')"
           autocomplete="username"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
           required
         >
         <small id="reset-username-hint">{{ t('login.resetUsernameHint') }}</small>
@@ -211,6 +215,10 @@ onUnmounted(() => {
           aria-describedby="reset-email-error"
           @input="edited('email')"
           autocomplete="email"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
           required
         >
         <small v-if="errors.email" id="reset-email-error" class="field-error">{{ t(errors.email) }}</small>
@@ -227,6 +235,10 @@ onUnmounted(() => {
             aria-describedby="reset-code-hint reset-code-error"
             @input="edited('verificationCode')"
             autocomplete="one-time-code"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="next"
             required
           >
           <button type="button" :disabled="!!operation || codeCooldown > 0" @click="requestCode">
@@ -254,6 +266,7 @@ onUnmounted(() => {
           aria-describedby="reset-password-hint reset-password-error"
           @input="edited('newPassword')"
           autocomplete="new-password"
+          enterkeyhint="next"
           required
         >
         <small id="reset-password-hint">{{ t('login.resetPasswordHint') }}</small>
@@ -270,12 +283,13 @@ onUnmounted(() => {
           aria-describedby="reset-confirm-error"
           @input="edited('confirmPassword')"
           autocomplete="new-password"
+          enterkeyhint="done"
           required
         >
         <small v-if="errors.confirmPassword" id="reset-confirm-error" class="field-error">{{ t(errors.confirmPassword) }}</small>
       </label>
       <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-      <button class="login-submit" :disabled="!!operation">
+      <button type="submit" class="login-submit" :disabled="!!operation">
         {{ loading ? t('login.resetting') : t('login.resetSubmit') }}
       </button>
     </form>
