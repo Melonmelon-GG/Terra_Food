@@ -7,19 +7,19 @@
         <div class="song-info"><div class="title">{{ currentMusic.name }}</div><div class="artist">{{ currentMusic.artist || '未知艺人' }}</div></div>
         <div class="progress-container" @click="seekAudio"><div class="progress-bar" :style="{width: progress + '%'}"/><div class="time-display">{{ formatTime(currentTime) }} / {{ formatTime(duration) }}</div></div>
         <div class="main-controls">
-          <button class="playlist-btn" title="播放列表" @click="togglePlaylist">☷</button>
-          <button title="上一首" @click="handlePrev">|◀</button>
-          <button class="play-btn" @click="toggleMusic" :aria-label="isMusicPlaying ? '暂停' : '播放'"><span v-if="isMusicPlaying">Ⅱ</span><span v-else>▶</span></button>
-          <button title="下一首" @click="handleNext">▶|</button>
-          <button title="静音" @click="toggleMute">{{ isMuted ? '🔇' : '🔊' }}</button>
+          <button type="button" class="playlist-btn" title="播放列表" aria-label="播放列表" :aria-expanded="showPlaylist" @click="togglePlaylist">☷</button>
+          <button type="button" title="上一首" aria-label="上一首" @click="handlePrev">|◀</button>
+          <button type="button" class="play-btn" @click="toggleMusic" :aria-label="isMusicPlaying ? '暂停' : '播放'"><span v-if="isMusicPlaying" aria-hidden="true">Ⅱ</span><span v-else aria-hidden="true">▶</span></button>
+          <button type="button" title="下一首" aria-label="下一首" @click="handleNext">▶|</button>
+          <button type="button" title="静音" aria-label="静音" :aria-pressed="isMuted" @click="toggleMute">{{ isMuted ? '🔇' : '🔊' }}</button>
           <input v-model.number="volume" type="range" min="0" max="1" step="0.01" aria-label="音量" @input="handleVolumeChange" />
         </div>
         <div class="play-mode" role="group" aria-label="播放模式">
-          <button type="button" :class="{ active: playMode === 'list' }" @click="setPlayMode('list')">列表播放</button>
-          <button type="button" :class="{ active: playMode === 'random' }" @click="setPlayMode('random')">随机播放</button>
+          <button type="button" :class="{ active: playMode === 'list' }" :aria-pressed="playMode === 'list'" @click="setPlayMode('list')">列表播放</button>
+          <button type="button" :class="{ active: playMode === 'random' }" :aria-pressed="playMode === 'random'" @click="setPlayMode('random')">随机播放</button>
         </div>
         <div v-show="showPlaylist" class="playlist">
-          <button v-for="(song, index) in musicList" :key="song.src" class="song-item" :class="{ playing: currentIndex === index }" @click="playSong(index)">
+          <button v-for="(song, index) in musicList" :key="song.src" type="button" class="song-item" :class="{ playing: currentIndex === index }" @click="playSong(index)">
             <span>{{ index + 1 }}. {{ song.name }}</span><small>{{ song.artist }}</small>
           </button>
         </div>
@@ -83,7 +83,7 @@ function handleAgentMusicSwitch(event: Event) {
 function updateProgress(e: Event) { currentTime.value = (e.target as HTMLAudioElement).currentTime }
 function updateDuration(e: Event) { duration.value = (e.target as HTMLAudioElement).duration }
 function seekAudio(e: MouseEvent) { if (!bgMusic.value || !duration.value) return; const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); bgMusic.value.currentTime = (e.clientX - r.left) / r.width * duration.value }
-function handleVolumeChange() { if (bgMusic.value) bgMusic.value.volume = volume.value; isMuted.value = volume.value === 0 }
+function handleVolumeChange() { isMuted.value = volume.value === 0; if (bgMusic.value) { bgMusic.value.volume = volume.value; bgMusic.value.muted = isMuted.value } }
 function toggleMute() { isMuted.value = !isMuted.value; if (bgMusic.value) bgMusic.value.muted = isMuted.value }
 function togglePlaylist() { showPlaylist.value = !showPlaylist.value }
 function minimizePlayer() { isPlayerVisible.value = false; showPlaylist.value = false; keepPlayerInBounds() }
@@ -91,9 +91,9 @@ function openPlayer() { isPlayerVisible.value = true }
 function openFromHome() { openPlayer() }
 function setPlayMode(mode: PlayMode) { playMode.value = mode; try { localStorage.setItem('background-music-play-mode', mode) } catch { /* Session preference still works. */ } }
 function outside(e: MouseEvent) { if (isPlayerVisible.value && playerRef.value && !playerRef.value.contains(e.target as Node)) { isPlayerVisible.value = false; showPlaylist.value = false } }
-function startDrag(event: PointerEvent) { if (!playerRef.value) return; suppressClick.value = false; const rect = playerRef.value.getBoundingClientRect(); dragOffset.value = { x: event.clientX - rect.left, y: event.clientY - rect.top }; dragStart.value = { x: event.clientX, y: event.clientY }; dragging.value = false; dragMoved.value = false; window.addEventListener('pointermove', moveDrag); window.addEventListener('pointerup', stopDrag, { once: true }) }
+function startDrag(event: PointerEvent) { if (!playerRef.value) return; suppressClick.value = false; const rect = playerRef.value.getBoundingClientRect(); dragOffset.value = { x: event.clientX - rect.left, y: event.clientY - rect.top }; dragStart.value = { x: event.clientX, y: event.clientY }; dragging.value = false; dragMoved.value = false; window.addEventListener('pointermove', moveDrag); window.addEventListener('pointerup', stopDrag, { once: true }); window.addEventListener('pointercancel', stopDrag, { once: true }) }
 function moveDrag(event: PointerEvent) { if (!playerRef.value) return; const distance = Math.hypot(event.clientX - dragStart.value.x, event.clientY - dragStart.value.y); if (!dragging.value && distance < 4) return; if (!dragging.value) { dragging.value = true; dragMoved.value = true; suppressClick.value = true }; const rect = playerRef.value.getBoundingClientRect(); draggedPosition.value = { left: Math.max(8, Math.min(window.innerWidth - rect.width - 8, event.clientX - dragOffset.value.x)), top: Math.max(8, Math.min(window.innerHeight - rect.height - 8, event.clientY - dragOffset.value.y)) }; event.preventDefault() }
-function stopDrag() { if (!dragMoved.value) suppressClick.value = false; dragging.value = false; dragMoved.value = false; window.removeEventListener('pointermove', moveDrag) }
+function stopDrag() { if (!dragMoved.value) suppressClick.value = false; dragging.value = false; dragMoved.value = false; window.removeEventListener('pointermove', moveDrag); window.removeEventListener('pointerup', stopDrag); window.removeEventListener('pointercancel', stopDrag) }
 function suppressDraggedClick(event: MouseEvent) { if (!suppressClick.value) return; event.preventDefault(); event.stopPropagation(); suppressClick.value = false }
 async function keepPlayerInBounds() { await nextTick(); if (!playerRef.value) return; const rect = playerRef.value.getBoundingClientRect(); const left = Math.max(8, Math.min(window.innerWidth - rect.width - 8, rect.left)); const top = Math.max(8, Math.min(window.innerHeight - rect.height - 8, rect.top)); if (Math.abs(left - rect.left) > 1 || Math.abs(top - rect.top) > 1) draggedPosition.value = { left, top } }
 watch(() => route.fullPath, () => minimizePlayer())
@@ -106,8 +106,8 @@ onMounted(async () => {
   try { const tracks = await getMusicTracks(manifestController.signal); if (active) musicList.value = tracks }
   catch { if (active) musicList.value = [] }
 })
-onMounted(() => { window.addEventListener('resize', keepPlayerInBounds); window.addEventListener('home:open-music', openFromHome) })
-onBeforeUnmount(() => { active = false; manifestController.abort(); window.removeEventListener('pointermove', moveDrag); window.removeEventListener('pointerup', stopDrag); window.removeEventListener('resize', keepPlayerInBounds); window.removeEventListener('home:open-music', openFromHome); document.removeEventListener('click', outside) })
+onMounted(() => { window.addEventListener('resize', keepPlayerInBounds); window.addEventListener('home:open-music', openFromHome); window.addEventListener('agent:music-switch', handleAgentMusicSwitch) })
+onBeforeUnmount(() => { active = false; manifestController.abort(); window.removeEventListener('pointermove', moveDrag); window.removeEventListener('pointerup', stopDrag); window.removeEventListener('pointercancel', stopDrag); window.removeEventListener('resize', keepPlayerInBounds); window.removeEventListener('home:open-music', openFromHome); window.removeEventListener('agent:music-switch', handleAgentMusicSwitch); document.removeEventListener('click', outside) })
 </script>
 
 <style scoped>

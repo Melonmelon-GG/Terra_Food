@@ -15,6 +15,8 @@ const media = window.matchMedia('(prefers-color-scheme: dark)')
 
 function applyTheme() {
   const resolved = mode.value === 'system' ? (media.matches ? 'dark' : 'light') : mode.value
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
+  if (meta) meta.content = mode.value === 'system' ? 'light dark' : mode.value
   document.documentElement.dataset.theme = resolved
   document.documentElement.style.colorScheme = resolved
 }

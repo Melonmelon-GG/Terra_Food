@@ -1,10 +1,11 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import App from './App.vue'
 import { AUTH_SESSION_CHANGE_KEY, isAdminRole, useAuth } from './auth'
 import { registerSessionSnapshotProvider, registerUnauthorizedHandler } from './api'
 import { i18n, saveLocale } from './i18n'
+import { applyDocumentTitle, setRouteTitleKey } from './pageTitle'
 
 // 样式按功能域拆分：基础 → 各页面 → 响应式（顺序即级联优先级）
 import './base.css'
@@ -28,47 +29,54 @@ const router = createRouter({
     {
       path: '/',
       component: () => import('./views/HomeView.vue'),
+      meta: { titleKey: 'common.catalog' },
     },
     {
       path: '/foods/:id',
       component: () => import('./views/FoodDetailView.vue'),
+      meta: { titleKey: 'archive.foodDossier' },
     },
     {
       path: '/login',
       component: () => import('./views/AuthView.vue'),
+      meta: { titleKey: 'login.title' },
     },
     {
       path: '/register',
       component: () => import('./views/AuthView.vue'),
+      meta: { titleKey: 'register.title' },
     },
     {
       path: '/about',
       component: () => import('./views/AboutView.vue'),
+      meta: { titleKey: 'common.about' },
     },
     {
       path: '/users/:id',
       component: () => import('./views/UserPublicView.vue'),
+      meta: { titleKey: 'user.eyebrow' },
     },
     {
       path: '/profile',
       component: () => import('./views/ProfileView.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, titleKey: 'common.profile' },
     },
     {
       path: '/admin',
       component: () => import('./views/AdminView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
+      meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'common.admin' },
     },
     {
       path: '/:pathMatch(.*)*',
       component: () => import('./views/NotFoundView.vue'),
+      meta: { titleKey: 'archive.missingArchive' },
     },
   ],
 })
 
 router.beforeEach(async (to) => {
   const auth = useAuth()
-  if (to.meta.requiresAuth) {
+  if (to.meta.requiresAuth || to.path === '/register') {
     await auth.restoreSession()
   } else {
     void auth.restoreSession()
@@ -95,12 +103,17 @@ router.beforeEach(async (to) => {
   }
 })
 
+router.afterEach((to) => {
+  setRouteTitleKey(typeof to.meta.titleKey === 'string' ? to.meta.titleKey : undefined)
+})
+
 router.onError(() => {
   document.documentElement.dataset.routeLoadFailed = 'true'
   window.dispatchEvent(new CustomEvent('terra:route-load-error'))
 })
 
 saveLocale(i18n.global.locale.value)
+watch(() => i18n.global.locale.value, () => { applyDocumentTitle() }, { immediate: true })
 
 // 统一 401 处理：清除登录态并带 redirect 跳登录（防重复跳转由调用频率与路径判定兜底）。
 const auth = useAuth()

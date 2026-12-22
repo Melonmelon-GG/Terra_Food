@@ -1,6 +1,5 @@
 package com.dayan.food.service.impl;
 
-import com.dayan.food.cache.CacheInvalidator;
 import com.dayan.food.cache.DiscoveryCache;
 import com.dayan.food.cache.DiscoveryVersion;
 import com.dayan.food.entity.dto.FoodCreateDTO;
@@ -25,7 +24,6 @@ import com.dayan.food.service.DiscoveryCountService;
 import com.dayan.food.service.FoodService;
 import com.dayan.food.service.FoodTagService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.CacheManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
@@ -50,8 +48,6 @@ public class FoodServiceImpl implements FoodService {
     private final FoodMapper foodMapper;
     private final RegionMapper regionMapper;
     private final AppUserMapper appUserMapper;
-    private final CacheManager cacheManager;
-    private final CacheInvalidator cacheInvalidator;
     private final FoodTagService foodTagService;
     private final DiscoveryCountService discoveryCountService;
     private final DiscoveryVersion discoveryVersion;
@@ -62,8 +58,6 @@ public class FoodServiceImpl implements FoodService {
             FoodMapper foodMapper,
             RegionMapper regionMapper,
             AppUserMapper appUserMapper,
-            CacheManager cacheManager,
-            CacheInvalidator cacheInvalidator,
             @Nullable FoodTagService foodTagService,
             @Nullable DiscoveryCountService discoveryCountService,
             @Nullable DiscoveryVersion discoveryVersion,
@@ -72,8 +66,6 @@ public class FoodServiceImpl implements FoodService {
         this.foodMapper = foodMapper;
         this.regionMapper = regionMapper;
         this.appUserMapper = appUserMapper;
-        this.cacheManager = cacheManager;
-        this.cacheInvalidator = cacheInvalidator;
         this.foodTagService = foodTagService;
         this.discoveryCountService = discoveryCountService;
         this.discoveryVersion = discoveryVersion;
@@ -84,23 +76,19 @@ public class FoodServiceImpl implements FoodService {
             FoodMapper foodMapper,
             RegionMapper regionMapper,
             AppUserMapper appUserMapper,
-            CacheManager cacheManager,
-            CacheInvalidator cacheInvalidator,
             FoodTagService foodTagService,
             DiscoveryCountService discoveryCountService
     ) {
-        this(foodMapper, regionMapper, appUserMapper, cacheManager, cacheInvalidator,
+        this(foodMapper, regionMapper, appUserMapper,
                 foodTagService, discoveryCountService, null, null);
     }
 
     public FoodServiceImpl(
             FoodMapper foodMapper,
             RegionMapper regionMapper,
-            AppUserMapper appUserMapper,
-            CacheManager cacheManager,
-            CacheInvalidator cacheInvalidator
+            AppUserMapper appUserMapper
     ) {
-        this(foodMapper, regionMapper, appUserMapper, cacheManager, cacheInvalidator,
+        this(foodMapper, regionMapper, appUserMapper,
                 null, null, null, null);
     }
 
@@ -248,7 +236,7 @@ public class FoodServiceImpl implements FoodService {
                 keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
                 minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact
         });
-        boolean admitted = page >= 1 && page <= 5 && minLatitude == null;
+        boolean admitted = page >= 1 && page <= 5 && minLatitude == null && (keyword == null || keyword.isBlank());
         return discoveryCache.get(key, admitted,
                 () -> filteredCatalogUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds, sort,
                         minLatitude, maxLatitude, minLongitude, maxLongitude, page, pageSize, compact));
@@ -324,7 +312,9 @@ public class FoodServiceImpl implements FoodService {
                 keyword, regionId, tasteIds, ingredientIds, cuisineIds,
                 minLatitude, maxLatitude, minLongitude, maxLongitude, zoom
         });
-        boolean admitted = zoom >= 1 && zoom <= 12;
+        boolean admitted = zoom >= 1 && zoom <= 12
+                && (keyword == null || keyword.isBlank())
+                && hasCoarseBounds(minLatitude, maxLatitude, minLongitude, maxLongitude);
         return discoveryCache.get(key, admitted,
                 () -> mapClustersUncached(keyword, regionId, tasteIds, ingredientIds, cuisineIds,
                         minLatitude, maxLatitude, minLongitude, maxLongitude, zoom));
@@ -569,11 +559,6 @@ public class FoodServiceImpl implements FoodService {
         if (foodMapper.incrementHeat(id) != 1) {
             throw notFound("美食不存在");
         }
-
-        // S1：详情缓存整体失效（热度即时），但不再清空列表缓存——目录热值的短暂滞后
-        // 由 10 分钟 TTL 兜底，避免高频浏览把目录缓存打成永远 miss。
-        var detailCache = cacheManager.getCache("foodDetails");
-        cacheInvalidator.invalidate(detailCache, id);
     }
 
     @Override
@@ -636,10 +621,6 @@ public class FoodServiceImpl implements FoodService {
         if (discoveryVersion != null) {
             discoveryVersion.advance();
         }
-        // 集合类缓存（前台列表/目录分页）在事务提交后统一失效（BUG-03：回滚不清缓存）。
-        cacheInvalidator.clear(cacheManager.getCache("foodLists"));
-        cacheInvalidator.clear(cacheManager.getCache("foodCatalogs"));
-        cacheInvalidator.clear(cacheManager.getCache("foodMarkers"));
         return FoodVO.from(food);
     }
 
@@ -662,7 +643,9 @@ public class FoodServiceImpl implements FoodService {
         // 保存选点城市到菜品本身，不调用地区创建逻辑。
         foodMapper.updateLocationLabels(created.id(),
                 normalizeOptional(request.province()), normalizeOptional(request.city()));
-        if (foodTagService != null) foodTagService.replaceFoodTags(created.id(), request.tagIds(), username);
+        if (foodTagService != null && request.tagIds() != null && !request.tagIds().isEmpty()) {
+            foodTagService.replaceFoodTags(created.id(), request.tagIds(), username);
+        }
         var owner = com.dayan.food.security.AuthenticatedActor.resolve(appUserMapper, username);
         return FoodVO.from(foodMapper.findOwnedById(created.id(), owner.getId()));
     }
@@ -713,23 +696,26 @@ public class FoodServiceImpl implements FoodService {
                 || minLatitude.compareTo(BigDecimal.valueOf(-90)) < 0
                 || maxLatitude.compareTo(BigDecimal.valueOf(90)) > 0
                 || minLongitude.compareTo(BigDecimal.valueOf(-180)) < 0
+                || minLongitude.compareTo(BigDecimal.valueOf(180)) > 0
+                || maxLongitude.compareTo(BigDecimal.valueOf(-180)) < 0
                 || maxLongitude.compareTo(BigDecimal.valueOf(180)) > 0) {
             throw new IllegalArgumentException("地图范围参数无效");
         }
+    }
+
+    private boolean hasCoarseBounds(BigDecimal... coords) {
+        for (BigDecimal coord : coords) {
+            if (coord != null && coord.stripTrailingZeros().scale() > 2) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void clearFoodCaches(Long id) {
         if (discoveryVersion != null) {
             discoveryVersion.advance();
         }
-        cacheInvalidator.invalidate(cacheManager.getCache("foodDetails"), id);
-        cacheInvalidator.clear(cacheManager.getCache("foodLists"));
-        cacheInvalidator.clear(cacheManager.getCache("foodCatalogs"));
-        cacheInvalidator.clear(cacheManager.getCache("foodMarkers"));
-        cacheInvalidator.clear(cacheManager.getCache("foodDiscoveryCatalog"));
-        cacheInvalidator.clear(cacheManager.getCache("foodDiscoveryCounts"));
-        cacheInvalidator.clear(cacheManager.getCache("foodDiscoveryMap"));
-        cacheInvalidator.clear(cacheManager.getCache("wishlistMatches"));
     }
 
     private String normalizeKeyword(String keyword) {

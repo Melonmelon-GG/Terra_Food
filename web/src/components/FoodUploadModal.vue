@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { createFood, uploadImage } from '../api'
@@ -59,6 +59,8 @@ const image = ref<File>()
 const imageMeta = ref<DraftImageMeta>()
 const previewUrl = ref('')
 const coverInput = ref<HTMLInputElement>()
+const dialogEl = ref<HTMLElement>()
+let previousFocus: HTMLElement | null = null
 const saving = ref(false)
 const error = ref('')
 const draftStored = ref(true)
@@ -178,11 +180,33 @@ watch(
   { flush: 'sync' },
 )
 
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !saving.value && !event.defaultPrevented) {
+    event.preventDefault()
+    emit('close')
+  }
+}
+
+onMounted(async () => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  window.addEventListener('keydown', handleKeydown)
+  await nextTick()
+  const target = dialogEl.value?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')
+  ;(target ?? dialogEl.value)?.focus()
+})
+
 onBeforeUnmount(() => {
   active = false
+  window.removeEventListener('keydown', handleKeydown)
   stopLocation()
   uploadController?.abort()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  if (previousFocus?.isConnected) {
+    const restoreTarget = previousFocus.closest('[aria-hidden="true"]')
+      ? previousFocus.closest('.home-action-dock')?.querySelector<HTMLElement>('.home-action-trigger')
+      : previousFocus
+    restoreTarget?.focus()
+  }
 })
 
 function selectImage(event: Event) {
@@ -271,14 +295,14 @@ function cancelUpload() {
 </script>
 
 <template>
-  <div class="modal-mask" @click.self="emit('close')">
-    <section class="upload-modal">
+  <div class="modal-mask" @click.self="!saving && emit('close')">
+    <section ref="dialogEl" class="upload-modal" role="dialog" aria-modal="true" :aria-label="t('upload.title')" tabindex="-1">
       <div class="modal-title">
         <div>
           <small>{{ t('upload.eyebrow') }}</small>
           <h2>{{ t('upload.title') }}</h2>
         </div>
-        <button class="icon-button" @click="emit('close')">×</button>
+        <button class="icon-button" type="button" :aria-label="t('audit.close')" :disabled="saving" @click="emit('close')">×</button>
       </div>
 
       <form @submit.prevent="submit">
@@ -308,8 +332,8 @@ function cancelUpload() {
           </label>
           <label>
             {{ t('upload.cityLabel') }}
-            <input v-model.trim="form.province" @input="stopLocation" maxlength="100" :placeholder="t('upload.provincePlaceholder')">
-            <input v-model.trim="form.city" @input="stopLocation" maxlength="100" :placeholder="t('upload.cityPlaceholder')">
+            <input v-model.trim="form.province" @input="stopLocation" maxlength="100" :placeholder="t('upload.provincePlaceholder')" :aria-label="t('upload.provincePlaceholder')">
+            <input v-model.trim="form.city" @input="stopLocation" maxlength="100" :placeholder="t('upload.cityPlaceholder')" :aria-label="t('upload.cityPlaceholder')">
           </label>
           <label>
             {{ t('upload.latitude') }}
@@ -367,13 +391,13 @@ function cancelUpload() {
         </fieldset>
 
         <p v-if="!draftStored" class="form-error" role="status">{{ t('audit.draftNotSaved') }}</p>
-        <p v-if="error" class="form-error">{{ error }}</p>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
 
         <div class="modal-actions">
           <button type="button" class="secondary-button" @click="emit('close')">
             {{ t('common.cancel') }}
           </button>
-          <button class="primary-button" :disabled="saving">
+          <button type="submit" class="primary-button" :disabled="saving">
             {{ saving ? t('upload.saving') : t('upload.submit') }}
           </button>
         </div>

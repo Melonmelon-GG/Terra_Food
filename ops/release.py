@@ -274,9 +274,12 @@ def validate_upload_readability(compose, backend_image):
     config=json.loads(capture(compose+['config','--format','json']))
     directory=config['services']['backend'].get('environment',{}).get('UPLOAD_DIRECTORY','/data/uploads')
     if not directory.startswith('/'): raise ValueError('upload directory must be absolute')
-    # The candidate's actual UID checks inherited uploads before any replacement.
+    # The candidate's actual UID and the shared nginx worker both require read/traverse bits.
     # No network, no writeable filesystem, and no database/model startup.
-    command='test -d "$1" && test -r "$1" && test -x "$1" || exit 1; unreadable=$(find "$1" -type f ! -readable -print -quit) || exit 1; test -z "$unreadable"'
+    command=('test -d "$1" && test -r "$1" && test -x "$1" || exit 1; '
+             'unreadable=$(find "$1" -type f \\( ! -readable -o ! -perm -0004 \\) -print -quit) || exit 1; '
+             'untraversable=$(find "$1" -type d ! -perm -0005 -print -quit) || exit 1; '
+             'test -z "$unreadable" && test -z "$untraversable"')
     run(DOCKER+['run','--rm','--network','none','--read-only','--label','terrafood-release-probe=true',
                 '--volumes-from',container+':ro','--entrypoint','sh',backend_image,'-c',command,'sh',directory],capture_output=True)
 
@@ -315,6 +318,7 @@ def apply(args):
         # Desired revision is not a deployed marker. A failed build/apply remains retryable.
         run(compose+["up", "-d", "--no-build", "--no-deps", *SERVICES],timeout=180)
         deadline = time.monotonic()+150
+        last_error = None
         while time.monotonic() < deadline:
             try:
                 verify_running(args, manifest, override)
@@ -325,9 +329,12 @@ def apply(args):
                 save(args.deployed, {**manifest, 'runtime_fingerprint': desired_runtime, "verified_at": time.time()})
                 print("Release verified: "+manifest["revision"])
                 return
-            except Exception:
+            except Exception as exc:
+                if str(exc) == 'RuntimeConfigurationChangedDuringRelease':
+                    raise
+                last_error = type(exc).__name__
                 time.sleep(3)
-        raise RuntimeError("release health failed; deployed manifest unchanged; review migrations before any rollback")
+        raise RuntimeError(f"release health failed ({last_error or 'timeout'}); deployed manifest unchanged; review migrations before any rollback")
 
 
 def main():

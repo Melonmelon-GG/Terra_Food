@@ -79,7 +79,7 @@ api.interceptors.request.use(async (config) => {
   if (!['post', 'put', 'patch', 'delete'].includes(method)) return config
   // Authentication endpoints establish a session; private writes must retain the
   // caller's identity across token acquisition and cross-tab cookie changes.
-  const publicAuthWrite = /^\/auth\/(login|register|password-reset|registration-code|password-reset-code)(\/|$)/.test(config.url || '')
+  const publicAuthWrite = /^\/auth\/(login|logout|register|password-reset|registration-code|password-reset-code)(\/|$)/.test(config.url || '')
   if (!publicAuthWrite && !snapshot.confirmed) throw new axios.CanceledError('Session confirmation pending')
   if (!csrfRequest || csrfRequest.revision !== snapshot.revision) {
     const promise = api.get<{ token: string; headerName: string }>('/auth/csrf').then(({ data }) => data)
@@ -103,7 +103,7 @@ api.interceptors.response.use(
       const requestUrl = error.config?.url ?? ''
       // /auth/me 的 401 由 restoreSession 自行处理（静默）；登录失败 401 由登录表单展示，
       // 其余业务请求的 401 才触发统一登出跳转。
-      if (!requestUrl.includes('/auth/me') && !requestUrl.includes('/auth/login')) {
+      if (!requestUrl.includes('/auth/me') && !requestUrl.includes('/auth/login') && !requestUrl.includes('/auth/logout')) {
         onUnauthorized?.((error.config as (typeof error.config & RevisionedRequest) | undefined)?.__sessionRevision)
       }
     }
@@ -178,8 +178,8 @@ export async function getFoodExportImage(id: number, signal?: AbortSignal): Prom
   return response.data
 }
 
-export async function getUserPublic(id: number): Promise<UserPublic> {
-  const response = await api.get<UserPublic>(`/users/${id}`)
+export async function getUserPublic(id: number, signal?: AbortSignal): Promise<UserPublic> {
+  const response = await api.get<UserPublic>(`/users/${id}`, { signal })
   return response.data
 }
 
@@ -275,7 +275,6 @@ export interface MapLocation {
 }
 
 const mapRegionCache = new Map<string, MapLocation>()
-const tiandituKey = import.meta.env.VITE_TIANDITU_KEY?.trim()
 export async function reverseMapLocation(
   latitude: number,
   longitude: number,
@@ -284,20 +283,39 @@ export async function reverseMapLocation(
   const key = latitude.toFixed(4) + ',' + longitude.toFixed(4)
   let location = mapRegionCache.get(key)
   if (!location) {
-    try {
-      location = await reverseWithTianditu(latitude, longitude, signal)
-    } catch (error) {
-      if (signal?.aborted) throw error
+    if (import.meta.env.VITE_TIANDITU_KEY) {
+      const tk = import.meta.env.VITE_TIANDITU_KEY.trim()
+      if (tk) {
+        try {
+          const response = await axios.get<TiandituGeocoderResult>('https://api.tianditu.gov.cn/geocoder', {
+            params: {
+              postStr: JSON.stringify({ lon: longitude, lat: latitude, ver: 1 }),
+              type: 'geocode',
+              tk,
+            },
+            signal,
+            timeout: 3500,
+          })
+          if (String(response.data.status) !== '0') {
+            throw new Error(response.data.msg || 'Tianditu reverse geocoding failed')
+          }
+          const address = response.data.result?.addressComponent
+          location = extractMapLocation({
+            province: address?.province,
+            city: address?.city,
+            county: address?.county,
+          }, response.data.result?.formatted_address)
+        } catch (error) {
+          if (signal?.aborted) throw error
+        }
+      }
+    }
+    if (!location) {
       try {
         location = await reverseWithPhoton(latitude, longitude, signal)
       } catch (fallbackError) {
         if (signal?.aborted) throw fallbackError
-        try {
-          location = await reverseWithNominatim(latitude, longitude, signal)
-        } catch (lastError) {
-          if (signal?.aborted) throw lastError
-          throw lastError
-        }
+        location = await reverseWithNominatim(latitude, longitude, signal)
       }
     }
     mapRegionCache.set(key, location)
@@ -315,35 +333,6 @@ export async function ensureMapRegion(
   regionsRead.clear()
   return response.data
 }
-async function reverseWithTianditu(
-  latitude: number,
-  longitude: number,
-  signal?: AbortSignal,
-): Promise<MapLocation> {
-  if (!tiandituKey) {
-    throw new Error('VITE_TIANDITU_KEY is not configured')
-  }
-
-  const response = await axios.get<TiandituGeocoderResult>('https://api.tianditu.gov.cn/geocoder', {
-    params: {
-      postStr: JSON.stringify({ lon: longitude, lat: latitude, ver: 1 }),
-      type: 'geocode',
-      tk: tiandituKey,
-    },
-    signal,
-    timeout: 8000,
-  })
-  if (String(response.data.status) !== '0') {
-    throw new Error(response.data.msg || 'Tianditu reverse geocoding failed')
-  }
-
-  const address = response.data.result?.addressComponent
-  return extractMapLocation({
-    province: address?.province,
-    city: address?.city,
-    county: address?.county,
-  }, response.data.result?.formatted_address)
-}
 
 async function reverseWithPhoton(
   latitude: number,
@@ -354,7 +343,7 @@ async function reverseWithPhoton(
     // Photon 不接受 zh 作为语言代码；省略该参数可返回地点本地名称。
     params: { lat: latitude, lon: longitude, limit: 1 },
     signal,
-    timeout: 8000,
+    timeout: 3500,
   })
   const properties = response.data.features?.[0]?.properties
   return extractMapLocation({
@@ -388,7 +377,7 @@ async function reverseWithNominatim(
       'accept-language': 'zh-CN',
     },
     signal,
-    timeout: 8000,
+    timeout: 3500,
   })
   const address = response.data.address
   return extractMapLocation({
@@ -530,8 +519,8 @@ export async function createFoodTag(payload: { type: FoodTag['type']; name: stri
   return response.data
 }
 
-export async function getFoodTagsForFood(foodId: number): Promise<FoodTag[]> {
-  const response = await api.get<FoodTag[]>(`/food-tags/food/${foodId}`)
+export async function getFoodTagsForFood(foodId: number, signal?: AbortSignal): Promise<FoodTag[]> {
+  const response = await api.get<FoodTag[]>(`/food-tags/food/${foodId}`, { signal })
   return response.data
 }
 

@@ -22,6 +22,8 @@ const codeCooldown = ref(0)
 const captcha = ref<CaptchaChallenge>()
 const captchaAnswer = ref('')
 let timer: number | undefined
+let active = true
+let captchaSequence = 0
 
 const loginForm = reactive<LoginPayload>({
   username: typeof route.query.username === 'string' ? route.query.username : '',
@@ -49,11 +51,20 @@ function handlePasswordReset(username: string) {
 }
 
 async function loadCaptcha() {
-  try { captcha.value = await getCaptcha() }
-  catch (cause) { error.value = apiErrorMessage(cause, t('register.captchaLoadError')) }
+  const sequence = ++captchaSequence
+  try {
+    const next = await getCaptcha()
+    if (active && sequence === captchaSequence) captcha.value = next
+  } catch (cause) {
+    if (active && sequence === captchaSequence) error.value = apiErrorMessage(cause, t('register.captchaLoadError'))
+  }
 }
 
 watch(mode, (next) => {
+  window.clearInterval(timer)
+  timer = undefined
+  codeCooldown.value = 0
+  ++captchaSequence
   clearSecrets()
   if (next === 'register') void loadCaptcha()
 }, { immediate: true })
@@ -72,10 +83,11 @@ async function submitLogin() {
   busy.value = true; error.value = ''
   try {
     const user = await auth.login({ ...loginForm, username: loginForm.username.trim(), password: loginForm.password.normalize('NFKC').trim() })
+    if (!active) return
     loginForm.password = ''
     await router.replace(isAdminRole(user.role) ? '/admin' : safeRedirect())
-  } catch (cause) { error.value = apiErrorMessage(cause, t('login.error')) }
-  finally { busy.value = false }
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('login.error')) }
+  finally { if (active) busy.value = false }
 }
 
 async function sendCode() {
@@ -83,14 +95,15 @@ async function sendCode() {
   sendingCode.value = true; error.value = ''
   try {
     await sendRegistrationCode({ email: registerForm.email.trim(), captchaId: captcha.value.captchaId, captchaAnswer: captchaAnswer.value.trim() })
+    if (!active) return
     codeCooldown.value = 60
     timer = window.setInterval(() => {
       codeCooldown.value--
       if (codeCooldown.value <= 0) { window.clearInterval(timer); timer = undefined; void loadCaptcha() }
     }, 1000)
     captcha.value = undefined
-  } catch (cause) { error.value = apiErrorMessage(cause, t('register.codeError')); await loadCaptcha() }
-  finally { sendingCode.value = false }
+  } catch (cause) { if (active) { error.value = apiErrorMessage(cause, t('register.codeError')); void loadCaptcha() } }
+  finally { if (active) sendingCode.value = false }
 }
 
 async function submitRegister() {
@@ -98,17 +111,18 @@ async function submitRegister() {
   busy.value = true; error.value = ''
   try {
     await register({ username: registerForm.username.trim(), displayName: registerForm.displayName.trim(), email: registerForm.email.trim(), verificationCode: registerForm.verificationCode.trim(), password: registerForm.password })
+    if (!active) return
     loginForm.username = registerForm.username.trim()
     await router.replace({ path: '/login', query: { registered: '1', username: loginForm.username } })
-  } catch (cause) { error.value = apiErrorMessage(cause, t('register.error')) }
-  finally { busy.value = false }
+  } catch (cause) { if (active) error.value = apiErrorMessage(cause, t('register.error')) }
+  finally { if (active) busy.value = false }
 }
 
 async function switchAccount() {
-  try { await auth.logout() } catch { error.value = t('audit.sessionLogoutFailed') }
+  try { await auth.logout() } catch { if (active) error.value = t('audit.sessionLogoutFailed') }
   finally { loginForm.password = ''; registerForm.password = ''; registerForm.verificationCode = '' }
 }
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => { active = false; window.clearInterval(timer) })
 </script>
 
 <template>
@@ -129,12 +143,12 @@ onUnmounted(() => window.clearInterval(timer))
         </div>
         <form v-else class="login-form" @submit.prevent="submitLogin">
           <div class="login-role-tabs"><button type="button" :class="{ active: loginForm.role === 'USER' }" @click="loginForm.role='USER'">{{ t('login.user') }}</button><button type="button" :class="{ active: loginForm.role === 'ADMIN' }" @click="loginForm.role='ADMIN'">{{ t('login.admin') }}</button></div>
-          <label>{{ t('login.username') }}<input v-model.trim="loginForm.username" autocomplete="username" required autofocus></label>
-          <label>{{ t('login.password') }}<input v-model="loginForm.password" type="password" autocomplete="current-password" required></label>
+          <label>{{ t('login.username') }}<input v-model.trim="loginForm.username" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required autofocus></label>
+          <label>{{ t('login.password') }}<input v-model="loginForm.password" type="password" autocomplete="current-password" enterkeyhint="done" required></label>
           <p v-if="route.query.registered === '1'" class="form-success">{{ t('login.registrationSuccess') }}</p>
           <p v-if="resetSucceeded" class="form-success" role="status">{{ t('login.resetSuccess') }}</p>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-          <button class="login-submit" :disabled="busy">{{ busy ? t('login.loggingIn') : t('login.submit') }}</button>
+          <button type="submit" class="login-submit" :disabled="busy">{{ busy ? t('login.loggingIn') : t('login.submit') }}</button>
         </form>
         <PasswordResetForm v-if="!auth.currentUser.value" @reset="handlePasswordReset" />
       </div>
@@ -142,18 +156,18 @@ onUnmounted(() => window.clearInterval(timer))
       <form v-else class="login-form register-compact-form" @submit.prevent="submitRegister">
         <div class="login-heading"><small>{{ t('register.welcome') }}</small><h2>{{ t('register.title') }}</h2></div>
         <div class="auth-field-grid">
-          <label>{{ t('register.username') }}<input v-model.trim="registerForm.username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" autocomplete="username" required></label>
-          <label>{{ t('register.displayName') }}<input v-model.trim="registerForm.displayName" minlength="2" maxlength="50" required></label>
+          <label>{{ t('register.username') }}<input v-model.trim="registerForm.username" minlength="3" maxlength="50" pattern="[A-Za-z0-9_]+" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></label>
+          <label>{{ t('register.displayName') }}<input v-model.trim="registerForm.displayName" minlength="2" maxlength="50" autocomplete="nickname" enterkeyhint="next" required></label>
         </div>
-        <label>{{ t('register.email') }}<input v-model.trim="registerForm.email" type="email" maxlength="254" autocomplete="email" required></label>
-        <div class="captcha-block"><span>{{ captcha?.question || t('register.captchaLoading') }}</span><input v-model.trim="captchaAnswer" inputmode="numeric" :disabled="!captcha"><button type="button" :disabled="!captcha || sendingCode || codeCooldown > 0" @click="sendCode">{{ codeCooldown > 0 ? t('register.resendCode', { seconds: codeCooldown }) : t('register.sendCode') }}</button></div>
-        <label>{{ t('register.verificationCode') }}<input v-model.trim="registerForm.verificationCode" inputmode="numeric" maxlength="6" required></label>
+        <label>{{ t('register.email') }}<input v-model.trim="registerForm.email" type="email" maxlength="254" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></label>
+        <div class="captcha-block"><span>{{ captcha?.question || t('register.captchaLoading') }}</span><input v-model.trim="captchaAnswer" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" :disabled="!captcha"><button type="button" :disabled="!captcha || sendingCode || codeCooldown > 0" @click="sendCode">{{ codeCooldown > 0 ? t('register.resendCode', { seconds: codeCooldown }) : t('register.sendCode') }}</button></div>
+        <label>{{ t('register.verificationCode') }}<input v-model.trim="registerForm.verificationCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></label>
         <div class="auth-field-grid">
-          <label>{{ t('register.password') }}<input v-model="registerForm.password" type="password" minlength="8" maxlength="16" pattern="^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]+$" autocomplete="new-password" required></label>
-          <label>{{ t('register.confirmPassword') }}<input v-model="registerForm.confirmPassword" type="password" minlength="8" maxlength="16" autocomplete="new-password" required></label>
+          <label>{{ t('register.password') }}<input v-model="registerForm.password" type="password" minlength="8" maxlength="16" pattern="^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]+$" autocomplete="new-password" enterkeyhint="next" required></label>
+          <label>{{ t('register.confirmPassword') }}<input v-model="registerForm.confirmPassword" type="password" minlength="8" maxlength="16" autocomplete="new-password" enterkeyhint="done" required></label>
         </div>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-        <button class="login-submit" :disabled="busy">{{ busy ? t('register.registering') : t('register.submit') }}</button>
+        <button type="submit" class="login-submit" :disabled="busy">{{ busy ? t('register.registering') : t('register.submit') }}</button>
       </form>
     </div>
   </section>

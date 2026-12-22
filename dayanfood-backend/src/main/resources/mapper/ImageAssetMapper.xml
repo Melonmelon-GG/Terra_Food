@@ -11,10 +11,12 @@
         <result property="variant640Url" column="variant_640_url"/>
         <result property="variant1280Url" column="variant_1280_url"/>
         <result property="processorVersion" column="processor_version"/>
+        <result property="ownerUserId" column="owner_user_id"/>
+        <result property="byteSize" column="byte_size"/>
     </resultMap>
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO image_asset (original_url, original_width, original_height, status, processor_version)
-        VALUES (#{originalUrl}, #{originalWidth}, #{originalHeight}, 'PENDING', 1)
+        INSERT INTO image_asset (original_url, original_width, original_height, status, processor_version, owner_user_id, byte_size)
+        VALUES (#{originalUrl}, #{originalWidth}, #{originalHeight}, 'PENDING', 1, #{ownerUserId}, #{byteSize})
     </insert>
     <select id="findByOriginalUrl" resultMap="asset">SELECT * FROM image_asset WHERE original_url=#{originalUrl}</select>
     <select id="findPending" resultMap="asset">SELECT * FROM image_asset WHERE status='PENDING' ORDER BY id LIMIT #{limit}</select>

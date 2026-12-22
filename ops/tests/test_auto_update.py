@@ -147,6 +147,18 @@ class UpdateTests(unittest.TestCase):
         self.apply.side_effect=None
         with self.assertRaisesRegex(updater.UpdateError,'DeployedManifestMissing'): updater.update(self.config)
 
+    def test_proxy_config_is_restored_when_apply_fails(self):
+        proxy = Path(self.temp.name) / 'nginx.conf'
+        proxy.write_text('original-nginx-config\n')
+        self.config['proxy_gateway'] = '172.18.0.1'
+        self.config['proxy_config'] = str(proxy)
+        release.save(self.config['state']/'prepared.json', self.prepared)
+        self.apply.side_effect = RuntimeError('health failed')
+        with patch.object(updater, 'git', return_value='server {\n    listen 80;\n}'), \
+             self.assertRaises(RuntimeError):
+            updater.update(self.config)
+        self.assertEqual(proxy.read_text(), 'original-nginx-config\n')
+
     def test_check_does_not_fetch_or_write(self):
         self.stack.enter_context(patch.object(updater,'git',return_value=SHA))
         (self.config['state']/'deployed.json').unlink()
@@ -206,6 +218,30 @@ class TransportTests(unittest.TestCase):
             with self.assertRaisesRegex(updater.UpdateError,'FetchFailed'): updater.synchronize({'repo':Path('/fixture/repo')})
         self.assertEqual(command.call_count,3)
         self.assertFalse(any('merge' in call.args[0] for call in command.call_args_list))
+
+
+class NginxTemplateTests(unittest.TestCase):
+    def test_nginx_template_preserves_updater_invariant_and_security_headers(self):
+        import re
+        conf = (Path(__file__).resolve().parents[2] / 'performance' / 'nginx.conf').read_text(encoding='utf-8')
+        self.assertEqual(conf.count('    listen 80;'), 1)
+        self.assertNotIn('real_ip_header', conf)
+        headers = [
+            ('X-Content-Type-Options', '"nosniff"'),
+            ('Referrer-Policy', '"strict-origin-when-cross-origin"'),
+            ('X-Frame-Options', '"DENY"'),
+            ('Content-Security-Policy', '"frame-ancestors \'none\'"'),
+            ('Permissions-Policy', '"camera=(), microphone=(), geolocation=(self)"'),
+            ('Cross-Origin-Opener-Policy', '"same-origin-allow-popups"'),
+        ]
+        for name, _ in headers:
+            self.assertIn(f'proxy_hide_header {name};', conf)
+        blocks = re.findall(r'location\s+[^{]+\{([^}]*)\}', conf)
+        self.assertGreaterEqual(len(blocks), 8)
+        for block in blocks:
+            if 'add_header ' in block:
+                for name, value in headers:
+                    self.assertIn(f'add_header {name} {value} always;', block)
 
 
 if __name__=='__main__': unittest.main()

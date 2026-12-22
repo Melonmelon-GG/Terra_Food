@@ -1,10 +1,13 @@
 package com.dayan.food.service;
 
 import com.dayan.food.mapper.ChallengeRedemptionMapper;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -48,8 +51,13 @@ public class AtomicChallengeStore {
 
     public String issue(String purpose, String identity, String answer, Duration ttl) {
         String generation = UUID.randomUUID().toString();
-        Long stored = redis.execute(ISSUE, List.of(key(purpose, identity)), generation, digest(identity + ":" + answer), Long.toString(ttl.toMillis()));
-        if (!Long.valueOf(1).equals(stored)) throw new IllegalStateException("验证码服务暂不可用");
+        Long stored;
+        try {
+            stored = redis.execute(ISSUE, List.of(key(purpose, identity)), generation, digest(identity + ":" + answer), Long.toString(ttl.toMillis()));
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+        if (!Long.valueOf(1).equals(stored)) throw unavailable(null);
         return generation;
     }
 
@@ -66,8 +74,13 @@ public class AtomicChallengeStore {
                 || TransactionSynchronizationManager.isCurrentTransactionReadOnly())) {
             throw new IllegalStateException("Code redemption requires the business transaction");
         }
-        String result = redis.execute(CLAIM, List.of(key(purpose, identity)), digest(identity + ":" + answer), Integer.toString(maxAttempts));
-        if (result == null) throw new IllegalStateException("验证码服务暂不可用");
+        String result;
+        try {
+            result = redis.execute(CLAIM, List.of(key(purpose, identity)), digest(identity + ":" + answer), Integer.toString(maxAttempts));
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+        if (result == null) throw unavailable(null);
         switch (result) {
             case "EXPIRED", "USED" -> throw new IllegalArgumentException("验证码已使用或失效，请重新获取");
             case "LIMIT" -> throw new IllegalArgumentException("验证码尝试次数过多，请重新获取");
@@ -77,6 +90,10 @@ public class AtomicChallengeStore {
                 if (businessRedemption) redemptions.insert(result, purpose, digest(identity));
             }
         }
+    }
+
+    private static ResponseStatusException unavailable(Throwable cause) {
+        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "验证码服务暂不可用", cause);
     }
 
     private static String key(String purpose, String identity) {

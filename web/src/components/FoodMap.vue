@@ -54,7 +54,6 @@ let tileLoadGeneration = 0
 let memberController: AbortController | undefined
 let activeTileProvider: 'tianditu' | 'osm' = 'tianditu'
 
-const tiandituKey = import.meta.env.VITE_TIANDITU_KEY?.trim()
 const tiandituSubdomains = ['0', '1', '2', '3', '4', '5', '6', '7']
 // 数据仍严格限定中国境内；视野额外保留一圈东亚缓冲，方便把被底部目录遮住的华南区域向上拖出。
 const chinaDataBounds = L.latLngBounds([18, 73], [54, 135.2])
@@ -62,10 +61,6 @@ const chinaTileBounds = L.latLngBounds([-10, 0], [70, 180])
 // 以中国完整露出侧栏为上限，保留少量横向拖动余量，不再允许拖入无瓦片的灰色区域。
 const chinaViewportBounds = L.latLngBounds([-5, 15], [65, 175])
 const chinaCenter: L.LatLngExpression = [35.5, 99.5]
-
-function tiandituTileUrl(layer: 'vec_w' | 'cva_w') {
-  return `https://t{s}.tianditu.gov.cn/DataServer?T=${layer}&x={x}&y={y}&l={z}&tk=${encodeURIComponent(tiandituKey || '')}`
-}
 
 function createFoodPopup(item: FoodMapClusterItem) {
   const popup = document.createElement('div')
@@ -126,6 +121,7 @@ function createClusterPopup(item: FoodMapClusterItem) {
       list.append(row)
     })
     more.hidden = list.children.length >= page.total
+    more.textContent = t('home.loadMoreFavorites')
     more.disabled = false
   }
   const failed = () => { if (!controller.signal.aborted) { status.textContent = t('home.loadError'); more.disabled = false; more.hidden = false; more.textContent = t('share.retry') } }
@@ -149,7 +145,7 @@ function renderMarkers() {
   props.items.forEach((item) => {
     const signature = [item.kind, item.count, item.foodId || '', item.name || '', item.latitude,
       item.longitude, item.minLatitude, item.maxLatitude, item.minLongitude, item.maxLongitude,
-      locale.value].join(':')
+      map!.getZoom() >= 16 ? 1 : 0, locale.value].join(':')
     const existing = renderedMarkers.get(item.id)
     if (existing && existing.signature === signature) {
       existing.marker.setLatLng([item.latitude, item.longitude])
@@ -196,12 +192,18 @@ function renderPickedLocation() {
 function emitCurrentBounds() {
   if (!map) return
   const bounds = map.getBounds()
+  const zoom = map.getZoom()
+  // zoom <= 12 对齐后端 DiscoveryCache 的 hasCoarseBounds(scale <= 2) 准入规则。
+  const decimals = zoom <= 12 ? 2 : 4
+  const factor = 10 ** decimals
+  const roundOut = (value: number, up: boolean) =>
+    Number(((up ? Math.ceil(value * factor) : Math.floor(value * factor)) / factor).toFixed(decimals))
   emit('boundsChange', {
-    minLatitude: Math.max(bounds.getSouth(), chinaDataBounds.getSouth()),
-    maxLatitude: Math.min(bounds.getNorth(), chinaDataBounds.getNorth()),
-    minLongitude: Math.max(bounds.getWest(), chinaDataBounds.getWest()),
-    maxLongitude: Math.min(bounds.getEast(), chinaDataBounds.getEast()),
-  }, map.getZoom())
+    minLatitude: Math.max(roundOut(bounds.getSouth(), false), chinaDataBounds.getSouth()),
+    maxLatitude: Math.min(roundOut(bounds.getNorth(), true), chinaDataBounds.getNorth()),
+    minLongitude: Math.max(roundOut(bounds.getWest(), false), chinaDataBounds.getWest()),
+    maxLongitude: Math.min(roundOut(bounds.getEast(), true), chinaDataBounds.getEast()),
+  }, zoom)
 }
 
 function invalidateMapSize() {
@@ -269,12 +271,21 @@ function createTileLayer() {
   mapReady.value = false
   mapLoadError.value = false
 
-  if (!tiandituKey) {
+  if (!import.meta.env.VITE_TIANDITU_KEY) {
     switchToOpenStreetMap()
     return
   }
 
-  tileLayer = L.tileLayer(tiandituTileUrl('vec_w'), {
+  const key = import.meta.env.VITE_TIANDITU_KEY.trim()
+  if (!key) {
+    switchToOpenStreetMap()
+    return
+  }
+
+  const tiandituUrl = (layer: 'vec_w' | 'cva_w') =>
+    `https://t{s}.tianditu.gov.cn/DataServer?T=${layer}&x={x}&y={y}&l={z}&tk=${encodeURIComponent(key)}`
+
+  tileLayer = L.tileLayer(tiandituUrl('vec_w'), {
     attribution: '&copy; <a href="https://www.tianditu.gov.cn/" target="_blank" rel="noopener">天地图</a>',
     maxZoom: 18,
     bounds: chinaTileBounds,
@@ -287,7 +298,7 @@ function createTileLayer() {
     .addTo(map!)
 
   // 天地图把道路底图和中文地名标注拆成两个图层，需要按顺序叠加。
-  annotationLayer = L.tileLayer(tiandituTileUrl('cva_w'), {
+  annotationLayer = L.tileLayer(tiandituUrl('cva_w'), {
     maxZoom: 18,
     bounds: chinaTileBounds,
     noWrap: true,
@@ -357,7 +368,17 @@ onMounted(async () => {
   mountFrame = requestAnimationFrame(initializeMap)
 })
 
-watch(() => props.filters, () => { memberController?.abort(); map?.closePopup() }, { deep: true })
+watch(
+  () => JSON.stringify({
+    keyword: props.filters.keyword ?? '',
+    regionId: props.filters.regionId ?? null,
+    tasteIds: [...(props.filters.tasteIds ?? [])].sort((a, b) => a - b),
+    ingredientIds: [...(props.filters.ingredientIds ?? [])].sort((a, b) => a - b),
+    cuisineIds: [...(props.filters.cuisineIds ?? [])].sort((a, b) => a - b),
+    sort: props.filters.sort ?? 'RELEVANCE',
+  }),
+  () => { memberController?.abort(); map?.closePopup() },
+)
 watch(() => props.items, renderMarkers)
 watch(locale, () => {
   renderedMarkers.forEach((entry) => entry.marker.remove())

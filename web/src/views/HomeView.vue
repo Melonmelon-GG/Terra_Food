@@ -255,6 +255,8 @@ function changeCatalogPage(direction: -1 | 1) {
 }
 
 let boundsLoadTimer: ReturnType<typeof setTimeout> | undefined
+let openAgentTimer: number | undefined
+let openMusicTimer: number | undefined
 
 // 只记录“真正触发过标记刷新”的视口，用于位移阈值节流：
 // 地图拖动时视口只挪动几个像素（缩放抖动/惯性回弹）不值得重新拉取标记数据。
@@ -289,6 +291,8 @@ function updateMapBounds(bounds: MapBounds, zoom: number) {
   mapBounds.value = bounds
   mapZoom.value = zoom
   if (boundsLoadTimer) clearTimeout(boundsLoadTimer)
+  if (openAgentTimer !== undefined) clearTimeout(openAgentTimer)
+  if (openMusicTimer !== undefined) clearTimeout(openMusicTimer)
   boundsLoadTimer = setTimeout(() => {
     if (!active) return
     if (route.query.bounds === '1') {
@@ -325,6 +329,8 @@ onBeforeUnmount(() => {
   ++favoritesSequence
   ++tagSequence
   if (boundsLoadTimer) clearTimeout(boundsLoadTimer)
+  if (openAgentTimer !== undefined) clearTimeout(openAgentTimer)
+  if (openMusicTimer !== undefined) clearTimeout(openMusicTimer)
   catalogRequestController?.abort()
   markerRequestController?.abort()
   tagRequestController?.abort()
@@ -387,7 +393,7 @@ async function pickLocation(latitude: number, longitude: number) {
   locationLookupController?.abort()
   locationLookupController = new AbortController()
   const controller = locationLookupController
-  const deadline = setTimeout(() => controller.abort(), 8_000)
+  const deadline = setTimeout(() => controller.abort(), 12_000)
 
   const lookupSequence = ++locationLookupSequence
   try {
@@ -450,10 +456,11 @@ function resetMapView() {
   pickHint.value = ''
   locationError.value = ''
   lastMarkerView = undefined
-  mapBounds.value = undefined
+  mapZoom.value = 4
+  mapBounds.value = { minLatitude: 18, maxLatitude: 54, minLongitude: 73, maxLongitude: 135.2 }
   mapFocus.value = { latitude: 35.5, longitude: 104.2, zoom: 4 }
   // 全国视野下 moveend 会被节流跳过，这里显式重拉标记，让图钉与目录范围一致。
-  void loadMarkers()
+  void loadMarkers(true)
 }
 
 // 顶部菜单"珍馐图鉴"在首页点击时通过 ?map=reset 触发回到地图视角，避免同路由死链。
@@ -502,12 +509,20 @@ function openAgent() {
     void router.push({ path: '/login', query: { redirect: '/' } })
     return
   }
-  window.setTimeout(() => window.dispatchEvent(new CustomEvent('home:open-agent')), 0)
+  if (openAgentTimer !== undefined) clearTimeout(openAgentTimer)
+  openAgentTimer = window.setTimeout(() => {
+    openAgentTimer = undefined
+    window.dispatchEvent(new CustomEvent('home:open-agent'))
+  }, 0)
 }
 
 function openMusic() {
   actionsOpen.value = false
-  window.setTimeout(() => window.dispatchEvent(new CustomEvent('home:open-music')), 0)
+  if (openMusicTimer !== undefined) clearTimeout(openMusicTimer)
+  openMusicTimer = window.setTimeout(() => {
+    openMusicTimer = undefined
+    window.dispatchEvent(new CustomEvent('home:open-music'))
+  }, 0)
 }
 
 function locateFromDock() {
@@ -611,6 +626,11 @@ watch(() => auth.currentUser.value?.id, () => {
   uploadOpen.value = false
   if (drawerMode.value === 'favorites') void loadFavorites(true)
 })
+watch(() => auth.sessionConfirmed.value, (confirmed) => {
+  if (confirmed && drawerMode.value === 'favorites' && auth.currentUser.value && favorites.value.length === 0 && !favoritesLoading.value) {
+    void loadFavorites(true)
+  }
+})
 
 function imageSrcSet(food: Food) {
   const variants = food.imageVariants
@@ -630,8 +650,8 @@ function fallbackToOriginal(event: Event, original?: string) {
 <template>
   <Teleport to="#home-search-slot">
     <form class="header-food-search" role="search" @submit.prevent="submitSearch">
-      <input v-model="keyword" :placeholder="t('home.searchPlaceholder')">
-      <button>{{ t('home.search') }}</button>
+      <input v-model="keyword" enterkeyhint="search" :placeholder="t('home.searchPlaceholder')">
+      <button type="submit">{{ t('home.search') }}</button>
       <button type="button" class="discovery-filter-trigger" @click="openDrawer('filters')">{{ t('audit.filters') }}<span v-if="selectedFilterCount"> {{ selectedFilterCount }}</span></button>
     </form>
   </Teleport>
@@ -772,7 +792,7 @@ function fallbackToOriginal(event: Event, original?: string) {
             @click="focusFood(food)"
           ></button>
           <div class="explorer-card-photo" :class="{ 'no-cover': !food.imageUrl }">
-            <img v-if="food.imageUrl" :src="food.imageVariants?.medium || food.imageUrl" :srcset="imageSrcSet(food)" sizes="(max-width: 700px) 45vw, 260px" :alt="food.name" :loading="index < 2 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : 'auto'" decoding="async" @error="fallbackToOriginal($event, food.imageUrl)">
+            <img v-if="food.imageUrl" :src="food.imageVariants?.medium || food.imageUrl" :srcset="imageSrcSet(food)" sizes="(max-width: 700px) 45vw, 260px" :alt="food.name" :loading="index < 2 ? 'eager' : 'lazy'" :fetchpriority="index < 2 ? 'high' : undefined" decoding="async" @error="fallbackToOriginal($event, food.imageUrl)">
             <span>{{ food.region.province }} · {{ food.region.name }}</span>
           </div>
           <div class="explorer-card-body">
@@ -835,7 +855,7 @@ function fallbackToOriginal(event: Event, original?: string) {
         <label>{{ t('upload.region') }}<select v-model="selectedRegionId" @change="applyDiscovery"><option :value="undefined">{{ t('audit.allRegions') }}</option><option v-for="region in regions" :key="region.id" :value="region.id">{{ region.province }} · {{ region.name }}</option></select></label>
         <label>{{ t('audit.sort') }}<select v-model="sort" @change="applyDiscovery"><option value="RELEVANCE">{{ t('audit.relevance') }}</option><option value="HEAT">{{ t('audit.heat') }}</option><option value="NEWEST">{{ t('audit.newest') }}</option></select></label>
         <label class="bounds-option"><input v-model="inBounds" type="checkbox" @change="applyDiscovery">{{ t('audit.onlyMapBounds') }}</label>
-        <form class="tag-filter-search" @submit.prevent="loadFilterTags"><input v-model="tagKeyword" maxlength="30" :placeholder="t('audit.findTags')"><button :disabled="tagsLoading">{{ t('home.search') }}</button></form>
+        <form class="tag-filter-search" @submit.prevent="loadFilterTags"><input v-model="tagKeyword" enterkeyhint="search" maxlength="30" :placeholder="t('audit.findTags')"><button type="submit" :disabled="tagsLoading">{{ t('home.search') }}</button></form>
         <p v-if="tagsError" role="alert">{{ t('tagPicker.loadFailed') }} <button type="button" @click="loadFilterTags">{{ t('share.retry') }}</button></p>
         <p v-if="tagsLoading" role="status">{{ t('common.loading') }}</p>
         <fieldset v-for="type in tagTypes" :key="type"><legend>{{ t('home.tagType' + type) }}</legend><div class="discovery-tag-options"><button v-for="tag in filterTags.filter(item => item.type === type)" :key="tag.id" type="button" :aria-pressed="selectedTags(type).value.includes(tag.id)" @click="toggleFilter(tag)">{{ tag.name }}</button></div></fieldset>

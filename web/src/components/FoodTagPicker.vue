@@ -33,19 +33,30 @@ function toggle(tag: FoodTag) {
   emit('update:modelValue', [...next])
 }
 
+function handleCreateKeydown(event: KeyboardEvent, type: FoodTag['type']) {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  void add(type)
+}
+
 async function add(type: FoodTag['type']) {
-  if (props.disabled || loading.value || creating.value) return
+  if (props.disabled || loading.value || creating.value || controller.signal.aborted) return
   const name = draftNames.value[type].trim()
   if (!name) return
   creating.value = type
   error.value = ''
   try {
     const tag = await createFoodTag({ type, name })
-    tags.value.push(tag)
+    if (controller.signal.aborted) return
+    if (!tags.value.some((item) => item.id === tag.id)) tags.value.push(tag)
     draftNames.value[type] = ''
     toggle(tag)
-  } catch (reason) { error.value = apiErrorMessage(reason, t('tagPicker.createFailed')) }
-  finally { creating.value = undefined }
+  } catch (reason) {
+    if (!controller.signal.aborted) error.value = apiErrorMessage(reason, t('tagPicker.createFailed'))
+  } finally {
+    if (!controller.signal.aborted) creating.value = undefined
+  }
 }
 
 onMounted(async () => {
@@ -69,11 +80,11 @@ onMounted(async () => {
       </div>
       <div class="tag-create">
         <input v-model="draftNames[type]" maxlength="30" :disabled="disabled || loading"
-          :placeholder="t('tagPicker.newPlaceholder')" @keydown.enter.prevent.stop="add(type)">
+          :placeholder="t('tagPicker.newPlaceholder')" @keydown="handleCreateKeydown($event, type)">
         <button type="button" :disabled="disabled || loading || creating === type" @click="add(type)">{{ t('tagPicker.create') }}</button>
       </div>
     </div>
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
   </section>
 </template>
 

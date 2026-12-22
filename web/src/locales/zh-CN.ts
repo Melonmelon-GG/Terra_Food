@@ -93,6 +93,7 @@ export default {
     cancel: '取消',
     openMenu: '打开导航菜单',
     closeMenu: '关闭导航菜单',
+    primaryNav: '主导航',
   },
   footer: '大炎珍馐志 · 记录地域风味，也记录食物背后的人与时光',
   about: {
@@ -316,6 +317,7 @@ export default {
     error: '暂时无法连接余，请稍后再试。',
     notConfigured: 'Agent 尚未配置模型密钥或服务。',
     disclaimer: '推荐由网站热度、浏览足迹与模型生成，仅供参考。',
+    recommendations: '推荐菜品',
     viewFood: '查看菜品主页',
     chat: '和余闲聊',
     chatPrompt: '余，陪我聊聊天吧。',

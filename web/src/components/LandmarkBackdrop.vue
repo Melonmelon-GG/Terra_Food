@@ -13,7 +13,7 @@ function fallback() {
 </script>
 <template>
   <img v-if="!hidden" class="archive-landmark" :src="failed ? defaultLandmark.image : artwork.image"
-    :style="{ objectPosition: artwork.position }" alt="" aria-hidden="true" @error="fallback">
+    :style="{ objectPosition: artwork.position }" alt="" aria-hidden="true" decoding="async" fetchpriority="low" @error="fallback">
 </template>
 <style scoped>
 .archive-landmark { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.12; pointer-events:none; mix-blend-mode:multiply; }

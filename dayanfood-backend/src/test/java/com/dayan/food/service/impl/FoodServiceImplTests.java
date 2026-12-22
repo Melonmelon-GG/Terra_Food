@@ -1,6 +1,6 @@
 package com.dayan.food.service.impl;
 
-import com.dayan.food.cache.CacheInvalidator;
+import com.dayan.food.cache.DiscoveryVersion;
 import com.dayan.food.mapper.AppUserMapper;
 import com.dayan.food.mapper.FoodMapper;
 import com.dayan.food.mapper.RegionMapper;
@@ -9,8 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.cache.Cache;
-import org.springframework.cache.CacheManager;
 
 import java.util.List;
 
@@ -31,19 +29,14 @@ class FoodServiceImplTests {
     private AppUserMapper appUserMapper;
 
     @Mock
-    private CacheManager cacheManager;
-
-    @Mock
-    private Cache detailCache;
-
-    private final CacheInvalidator cacheInvalidator = new CacheInvalidator();
+    private DiscoveryVersion discoveryVersion;
 
     private FoodServiceImpl service;
 
     @BeforeEach
     void setUp() {
         com.dayan.food.support.TestActors.bind(appUserMapper,"reader",1L,com.dayan.food.entity.enums.UserRole.USER);
-        service = new FoodServiceImpl(foodMapper, regionMapper, appUserMapper, cacheManager, cacheInvalidator);
+        service = new FoodServiceImpl(foodMapper, regionMapper, appUserMapper, null, null, discoveryVersion, null);
     }
 
     @org.junit.jupiter.api.AfterEach void cleanup(){com.dayan.food.support.TestActors.clear();}
@@ -100,7 +93,6 @@ class FoodServiceImplTests {
     void firstDailyVisitIncreasesHeatWithoutTouchingExistingFootprint() {
         when(foodMapper.insertDailyVisit(7L, 1L)).thenReturn(1);
         when(foodMapper.incrementHeat(7L)).thenReturn(1);
-        when(cacheManager.getCache("foodDetails")).thenReturn(detailCache);
 
         service.recordVisit(7L, "reader");
 
@@ -109,16 +101,13 @@ class FoodServiceImplTests {
     }
 
     @Test
-    void recordVisitEvictsOnlyDetailCacheNotListCache() {
+    void recordVisitDoesNotAdvancePublicDiscoveryVersion() {
         when(foodMapper.insertDailyVisit(7L, 1L)).thenReturn(1);
         when(foodMapper.incrementHeat(7L)).thenReturn(1);
-        when(cacheManager.getCache("foodDetails")).thenReturn(detailCache);
 
         service.recordVisit(7L, "reader");
 
-        // S1：热度变动只整体失效详情缓存；列表/目录缓存靠 TTL 收敛，避免高并发浏览打穿缓存。
-        verify(detailCache).evict(7L);
-        verify(cacheManager, never()).getCache("foodLists");
+        verify(discoveryVersion, never()).advance();
     }
 
     @Test
@@ -146,6 +135,16 @@ class FoodServiceImplTests {
         org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalArgumentException.class,
                 () -> service.markers(null, null, java.math.BigDecimal.ONE, null, null, null)
+        );
+    }
+
+    @Test
+    void markersRejectOutOfRangeAntimeridianLongitudes() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> service.markers(null, null,
+                        java.math.BigDecimal.ZERO, java.math.BigDecimal.TEN,
+                        java.math.BigDecimal.valueOf(999), java.math.BigDecimal.valueOf(-999))
         );
     }
 

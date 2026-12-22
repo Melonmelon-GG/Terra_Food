@@ -43,6 +43,13 @@ async function scrollToBottom() {
   messageList.value?.scrollTo({ top: messageList.value.scrollHeight, behavior: 'smooth' })
 }
 
+function handleInputKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void submit()
+}
+
 async function submit(messageOverride?: string) {
   const message = (messageOverride ?? input.value).trim()
   if (!message || sending.value || !auth.sessionConfirmed.value) return
@@ -172,7 +179,7 @@ onBeforeUnmount(() => {
           :class="`is-${message.role}`"
         >
           <span>{{ message.content }}</span>
-          <nav v-if="message.recommendations?.length" class="agent-recommendations">
+          <nav v-if="message.recommendations?.length" class="agent-recommendations" :aria-label="t('agent.recommendations')">
             <RouterLink
               v-for="food in message.recommendations"
               :key="food.id"
@@ -210,13 +217,13 @@ onBeforeUnmount(() => {
           {{ t('agent.chat') }}
         </button>
       </div>
-      <p v-if="error" class="agent-error">{{ error }}</p>
+      <p v-if="error" class="agent-error" role="alert">{{ error }}</p>
       <form @submit.prevent="submit()">
         <textarea
           v-model="input"
           maxlength="1000"
           :placeholder="t('agent.placeholder')"
-          @keydown.enter.exact.prevent="submit()"
+          @keydown="handleInputKeydown"
         />
         <button type="submit" :disabled="sending || !input.trim()">
           {{ t('agent.send') }}

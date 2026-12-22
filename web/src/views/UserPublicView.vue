@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import axios from 'axios'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
 import { getUserPublic } from '../api'
+import { apiErrorMessage } from '../apiError'
+import { setDynamicTitle } from '../pageTitle'
 import type { UserPublic } from '../types'
 import HexEtching from '../components/HexEtching.vue'
 import LandmarkBackdrop from '../components/LandmarkBackdrop.vue'
@@ -19,24 +22,29 @@ function avatarInitial(name: string): string {
   return name?.trim().charAt(0) || '食'
 }
 
+let active = true
 let loadSequence = 0
+let loadController: AbortController | undefined
 
 async function loadProfile(userId: number) {
   const requestSequence = ++loadSequence
+  loadController?.abort()
+  loadController = new AbortController()
+  const signal = loadController.signal
   loading.value = true
   error.value = ''
   try {
-    const response = await getUserPublic(userId)
-    if (requestSequence === loadSequence) {
+    const response = await getUserPublic(userId, signal)
+    if (active && !signal.aborted && requestSequence === loadSequence) {
       profile.value = response
     }
-  } catch {
-    if (requestSequence === loadSequence) {
+  } catch (cause) {
+    if (active && !signal.aborted && !axios.isCancel(cause) && requestSequence === loadSequence) {
       profile.value = undefined
-      error.value = t('user.notFound')
+      error.value = apiErrorMessage(cause, t('user.notFound'))
     }
   } finally {
-    if (requestSequence === loadSequence) {
+    if (active && !signal.aborted && requestSequence === loadSequence) {
       loading.value = false
     }
   }
@@ -45,10 +53,32 @@ async function loadProfile(userId: number) {
 watch(
   () => route.params.id,
   (id) => {
-    if (id) void loadProfile(Number(id))
+    const userId = Number(id)
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      loadController?.abort()
+      ++loadSequence
+      profile.value = undefined
+      loading.value = false
+      error.value = t('user.notFound')
+      return
+    }
+    void loadProfile(userId)
   },
   { immediate: true },
 )
+
+watch(
+  () => profile.value?.displayName,
+  (displayName) => {
+    if (route.path.startsWith('/users/')) setDynamicTitle(displayName)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  active = false
+  loadController?.abort()
+})
 </script>
 
 <template>

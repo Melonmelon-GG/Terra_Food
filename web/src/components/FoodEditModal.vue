@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { getFoodTagsForFood, updateMyFood, uploadImage } from '../api'
+import { apiErrorMessage } from '../apiError'
 import { useAuth } from '../auth'
+import { validCoordinate } from '../location'
 import {
   cacheDraftImage,
   clearDraft,
@@ -40,6 +42,8 @@ const image = ref<File>()
 const imageMeta = ref<DraftImageMeta>()
 const previewUrl = ref('')
 const coverInput = ref<HTMLInputElement>()
+const dialogEl = ref<HTMLElement>()
+let previousFocus: HTMLElement | null = null
 const saving = ref(false)
 const error = ref('')
 const draftStored = ref(true)
@@ -49,6 +53,9 @@ const tagsReady = ref(false)
 const tagsError = ref(false)
 const accountId = auth.currentUser.value?.id
 let active = true
+let hydratingTags = false
+let tagSequence = 0
+let tagsController: AbortController | undefined
 let uploadController: AbortController | undefined
 const selectedRegion = computed(() => props.regions.find((region) => region.id === form.regionId))
 
@@ -93,6 +100,7 @@ if (draft) {
 }
 
 function persistDraft() {
+  if (hydratingTags) return
   draftStored.value = saveDraft(DRAFT_KEY, {
     name: form.name,
     summary: form.summary,
@@ -112,10 +120,21 @@ watch(
   persistDraft,
 )
 
+function handleKeydown(event: KeyboardEvent) {
+  if (!event.defaultPrevented && event.key === 'Escape' && !regionDrawerOpen.value && !saving.value) {
+    event.preventDefault()
+    emit('close')
+  }
+}
+
 onBeforeUnmount(() => {
   active = false
+  window.removeEventListener('keydown', handleKeydown)
+  ++tagSequence
+  tagsController?.abort()
   uploadController?.abort()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  if (previousFocus?.isConnected) previousFocus.focus()
 })
 
 function selectImage(event: Event) {
@@ -140,6 +159,7 @@ function selectImage(event: Event) {
 async function submit() {
   if (saving.value) return
   error.value = ''
+  if (!validCoordinate(form.latitude, form.longitude)) { error.value = t('upload.coordinateRequired'); return }
   if (imageMode.value === 'replace' && !image.value && !form.imageUrl) { error.value = t('upload.imageNeedsReselect'); return }
   const revision = auth.getSessionRevision()
   const stillCurrent = () => active && revision === auth.getSessionRevision() && accountId === auth.currentUser.value?.id
@@ -162,38 +182,54 @@ async function submit() {
     emit('saved', updated)
   } catch (requestError) {
     if (!stillCurrent()) return
-    error.value = axios.isAxiosError(requestError)
-      ? requestError.response?.data?.message || t('profile.updateError')
-      : t('profile.updateError')
+    error.value = apiErrorMessage(requestError, t('profile.updateError'))
   } finally {
-    saving.value = false
+    uploadController = undefined
+    if (active) saving.value = false
   }
 }
 
 async function loadTags() {
   tagsError.value = false
   if (draft?.tagIds !== undefined) { tagsReady.value = true; return }
+  const sequence = ++tagSequence
+  tagsController?.abort()
+  tagsController = new AbortController()
+  const signal = tagsController.signal
   try {
-    const tags = await getFoodTagsForFood(props.food.id)
-    if (!active) return
+    const tags = await getFoodTagsForFood(props.food.id, signal)
+    if (!active || signal.aborted || sequence !== tagSequence) return
     if (saving.value) { tagsError.value = true; return }
+    hydratingTags = true
     form.tagIds = tags.map((tag) => tag.id)
     tagsReady.value = true
-  } catch { if (active) tagsError.value = true }
+    await nextTick()
+  } catch (cause) {
+    if (active && !signal.aborted && !axios.isCancel(cause) && sequence === tagSequence) tagsError.value = true
+  } finally {
+    hydratingTags = false
+  }
 }
-onMounted(loadTags)
+onMounted(async () => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  window.addEventListener('keydown', handleKeydown)
+  void loadTags()
+  await nextTick()
+  const target = dialogEl.value?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')
+  ;(target ?? dialogEl.value)?.focus()
+})
 
 </script>
 
 <template>
-  <div class="modal-mask profile-edit-mask" @click.self="emit('close')">
-    <section class="upload-modal profile-edit-modal">
+  <div class="modal-mask profile-edit-mask" @click.self="!saving && emit('close')">
+    <section ref="dialogEl" class="upload-modal profile-edit-modal" role="dialog" aria-modal="true" :aria-label="t('profile.completeTitle', { name: food.name })" tabindex="-1">
       <div class="modal-title">
         <div>
           <small>{{ t('profile.completeEyebrow') }}</small>
           <h2>{{ t('profile.completeTitle', { name: food.name }) }}</h2>
         </div>
-        <button class="icon-button" type="button" @click="emit('close')">×</button>
+        <button class="icon-button" type="button" :aria-label="t('audit.close')" :disabled="saving" @click="emit('close')">×</button>
       </div>
 
       <p class="profile-review-tip">{{ t('profile.reviewTip') }}</p>
@@ -234,7 +270,7 @@ onMounted(loadTags)
           <input v-model.trim="form.ingredients" required maxlength="500">
         </label>
         <FoodTagPicker v-model="form.tagIds" :disabled="saving || !tagsReady" />
-        <p v-if="tagsError" class="form-error">{{ t('tagPicker.loadFailed') }} <button type="button" :disabled="saving" @click="loadTags">{{ t('share.retry') }}</button></p>
+        <p v-if="tagsError" class="form-error" role="alert">{{ t('tagPicker.loadFailed') }} <button type="button" :disabled="saving" @click="loadTags">{{ t('share.retry') }}</button></p>
         <label>
           {{ t('upload.story') }}
           <textarea v-model.trim="form.story" required maxlength="10000" rows="4"></textarea>
@@ -264,10 +300,10 @@ onMounted(loadTags)
         </fieldset>
 
         <p v-if="!draftStored" class="form-error" role="status">{{ t('audit.draftNotSaved') }}</p>
-        <p v-if="error" class="form-error">{{ error }}</p>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
         <div class="modal-actions">
           <button type="button" class="secondary-button" @click="emit('close')">{{ t('common.cancel') }}</button>
-          <button class="primary-button" :disabled="saving">
+          <button type="submit" class="primary-button" :disabled="saving">
             {{ saving ? t('profile.updating') : t('profile.saveChanges') }}
           </button>
         </div>

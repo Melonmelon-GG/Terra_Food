@@ -1,6 +1,6 @@
 package com.dayan.food.service.impl;
 
-import com.dayan.food.cache.CacheInvalidator;
+import com.dayan.food.cache.DiscoveryVersion;
 import com.dayan.food.entity.dto.FoodImportRowDTO;
 import com.dayan.food.entity.enums.FoodReviewStatus;
 import com.dayan.food.entity.po.AppUser;
@@ -21,27 +21,31 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
-import org.springframework.cache.CacheManager;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 @Service
 public class FoodImportServiceImpl implements FoodImportService {
-
-    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dayan.food.cache.DiscoveryVersion discoveryVersion;
 
     private static final int MAX_IMPORT_ROWS = 2_000;
     private static final int MAX_REPORTED_ISSUES = 100;
@@ -62,32 +66,47 @@ public class FoodImportServiceImpl implements FoodImportService {
     private final RegionMapper regionMapper;
     private final AppUserMapper appUserMapper;
     private final CityCenterService cityCenterService;
-    private final CacheManager cacheManager;
-    private final CacheInvalidator cacheInvalidator;
+    private final @Nullable DiscoveryVersion discoveryVersion;
+    private final @Nullable TransactionTemplate txTemplate;
 
     public FoodImportServiceImpl(
             FoodMapper foodMapper,
             RegionMapper regionMapper,
             AppUserMapper appUserMapper,
+            CityCenterService cityCenterService
+    ) {
+        this(foodMapper, regionMapper, appUserMapper, cityCenterService, null, null);
+    }
+
+    @Autowired
+    public FoodImportServiceImpl(
+            FoodMapper foodMapper,
+            RegionMapper regionMapper,
+            AppUserMapper appUserMapper,
             CityCenterService cityCenterService,
-            CacheManager cacheManager,
-            CacheInvalidator cacheInvalidator
+            @Nullable DiscoveryVersion discoveryVersion,
+            @Nullable PlatformTransactionManager transactionManager
     ) {
         this.foodMapper = foodMapper;
         this.regionMapper = regionMapper;
         this.appUserMapper = appUserMapper;
         this.cityCenterService = cityCenterService;
-        this.cacheManager = cacheManager;
-        this.cacheInvalidator = cacheInvalidator;
+        this.discoveryVersion = discoveryVersion;
+        this.txTemplate = transactionManager == null ? null : new TransactionTemplate(transactionManager);
     }
 
     @Override
-    @Transactional
     public FoodImportResultVO importSpreadsheet(MultipartFile file) {
-        var actor=com.dayan.food.security.AuthenticatedActor.resolveForUpdate(appUserMapper,com.dayan.food.security.AuthenticatedActor.principal().username());
-        if(actor.getRole()!=com.dayan.food.entity.enums.UserRole.ADMIN)throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"需要主管理员权限");
+        var principalActor = com.dayan.food.security.AuthenticatedActor.resolve(
+                appUserMapper,
+                com.dayan.food.security.AuthenticatedActor.principal().username()
+        );
+        if (principalActor.getRole() != com.dayan.food.entity.enums.UserRole.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要主管理员权限");
+        }
         validateFile(file);
 
+        // Parse workbook before opening a write transaction or acquiring row locks.
         var parsedRows = new ArrayList<FoodImportRowDTO>();
         var issues = new ArrayList<FoodImportIssueVO>();
         int totalRows;
@@ -102,14 +121,39 @@ public class FoodImportServiceImpl implements FoodImportService {
             throw new IllegalArgumentException("无法读取表格，请确认文件未损坏", exception);
         }
 
+        if (txTemplate != null) {
+            return txTemplate.execute(status -> persistImport(parsedRows, issues, totalRows, truncated));
+        }
+        return persistImport(parsedRows, issues, totalRows, truncated);
+    }
+
+    private FoodImportResultVO persistImport(
+            List<FoodImportRowDTO> parsedRows,
+            List<FoodImportIssueVO> issues,
+            int totalRows,
+            int truncated
+    ) {
+        var actor = com.dayan.food.security.AuthenticatedActor.resolveForUpdate(
+                appUserMapper,
+                com.dayan.food.security.AuthenticatedActor.principal().username()
+        );
+        if (actor.getRole() != com.dayan.food.entity.enums.UserRole.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要主管理员权限");
+        }
+
         int imported = 0;
         int duplicates = 0;
         int anonymous = 0;
         int invalid = 0;
+        Map<String, Optional<Region>> regionCache = new HashMap<>();
+        Map<String, String> creatorCache = new HashMap<>();
 
         for (FoodImportRowDTO row : parsedRows) {
             // 与地图选点一致：导入也只接受白名单地区，不再自动创建地区（消除查后插竞态与海外英文地区）。
-            Region region = regionMapper.findByNameAndProvince(row.city(), row.province());
+            String regionKey = row.province() + "\0" + row.city();
+            Region region = regionCache.computeIfAbsent(regionKey,
+                    k -> Optional.ofNullable(regionMapper.findByNameAndProvince(row.city(), row.province())))
+                    .orElse(null);
             if (region == null) {
                 addIssue(issues, row.rowNumber(), "地区未收录白名单：" + row.province() + row.city());
                 invalid++;
@@ -120,7 +164,7 @@ public class FoodImportServiceImpl implements FoodImportService {
                 continue;
             }
 
-            String creator = resolveCreator(row.username());
+            String creator = resolveCreator(row.username(), creatorCache);
             if (ANONYMOUS.equals(creator)) {
                 anonymous++;
             }
@@ -144,16 +188,9 @@ public class FoodImportServiceImpl implements FoodImportService {
         }
 
         int skipped = totalRows - parsedRows.size();
-        // 批量入库后统一在事务提交时失效集合类缓存，避免回滚时误清。
-        if(discoveryVersion!=null)discoveryVersion.advance();
-        cacheInvalidator.clear(cacheManager.getCache("foodLists"));
-        cacheInvalidator.clear(cacheManager.getCache("foodCatalogs"));
-        cacheInvalidator.clear(cacheManager.getCache("foodMarkers"));
-        cacheInvalidator.clear(cacheManager.getCache("foodDiscoveryCatalog"));
-        cacheInvalidator.clear(cacheManager.getCache("foodDiscoveryCounts"));
-        cacheInvalidator.clear(cacheManager.getCache("foodDiscoveryMap"));
-        cacheInvalidator.clear(cacheManager.getCache("wishlistMatches"));
-        cacheInvalidator.clear(cacheManager.getCache("regions"));
+        if (discoveryVersion != null) {
+            discoveryVersion.advance();
+        }
         return new FoodImportResultVO(
                 totalRows,
                 imported,
@@ -506,12 +543,15 @@ public class FoodImportServiceImpl implements FoodImportService {
         }
     }
 
-    private String resolveCreator(String identity) {
+    private String resolveCreator(String identity, Map<String, String> cache) {
         if (identity == null || identity.isBlank()) {
             return ANONYMOUS;
         }
-        AppUser user = appUserMapper.findByUsernameOrDisplayName(identity.trim());
-        return user == null ? ANONYMOUS : user.getDisplayName();
+        String trimmed = identity.trim();
+        return cache.computeIfAbsent(trimmed, key -> {
+            AppUser user = appUserMapper.findByUsernameOrDisplayName(key);
+            return user == null ? ANONYMOUS : user.getDisplayName();
+        });
     }
 
     private String limit(String value, int maxCodePoints) {
